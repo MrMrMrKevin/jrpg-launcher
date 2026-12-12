@@ -199,7 +199,7 @@ class LauncherView(ctx: Context, private val repo: AppRepo, private val info: In
     private fun helpText(cur: Row?): String = when {
         mode == Mode.MOVE -> if (tab == Tab.SYSTEM) "▲▼ Move item      OK / BACK Done" else "▲▼ Move app      OK / BACK Done"
         mode == Mode.APP_MENU -> "▲▼ Choose      OK Select      BACK Close"
-        tab == Tab.INPUTS -> "◂▸ Page    ▲▼ Choose    OK Switch input    Hold OK Rename    BACK ★ Favorites"
+        tab == Tab.INPUTS -> "◂▸ Page    ▲▼ Choose    OK Switch input    Hold OK Rename / Icon    BACK ★ Favorites"
         tab == Tab.SYSTEM -> "◂▸ Page    ▲▼ Choose    OK Select    Hold OK Rename / Move    BACK ★ Favorites"
         else -> "◂▸ Page    ▲▼ Choose    OK Open    Hold OK Options    BACK ★ Favorites"
     }
@@ -345,13 +345,15 @@ class LauncherView(ctx: Context, private val repo: AppRepo, private val info: In
             d.txt(c, emptyText().ifEmpty { "—" }, L + 20, 250f, 16f, Colors.DIM1, maxW = R - L - 40)
             return
         }
-        // Thumbnail box (pixel placeholder for now) and two lines of text beside it.
-        val art = (row as? Row.App)?.let { savedArt(it.app.pkg) }
-        if (art != null) d.pixelArt(c, art, L + 20, 216f, 100f, 60f) else d.placeholder(c, L + 20, 216f, 100f, 60f, row.color)
-        // 8-bit app icon under "★ FAVORITE" in the top-right corner.
-        val icon = (row as? Row.App)?.let { repo.pixelIcon(it.app.pkg) }
-        if (icon != null) d.pixelIcon(c, icon, R - 76f, 216f, 56f)
-        val tx = L + 138; val tw = R - tx - 20 - if (icon != null) 76f else 0f
+        // Icon (8-bit app icon, or a pixel icon for inputs / SYSTEM rows) and text beside it.
+        val iconT = 218f; val iconS = 58f
+        when (row) {
+            is Row.App -> repo.pixelIcon(row.app.pkg)?.let { d.pixelIcon(c, it, L + 22, iconT, iconS) }
+                ?: d.gridIcon(c, PixelIcons.PLAY, L + 22, iconT, iconS, row.color)
+            is Row.Input -> d.gridIcon(c, repo.inputKind(row.input.id).icon, L + 22, iconT, iconS, row.color)
+            is Row.Sys -> d.gridIcon(c, row.item.icon, L + 22, iconT, iconS, row.color)
+        }
+        val tx = L + 100; val tw = R - tx - 20
         var lines: List<String>? = null
         var bottom: String? = null
         var bottomColor = Colors.YELLOW
@@ -382,8 +384,8 @@ class LauncherView(ctx: Context, private val repo: AppRepo, private val info: In
                 val inp = row.input
                 d.txt(c, row.name, tx, 240f, 24f, row.color, maxW = tw)
                 lines = listOf(
-                    "HDMI input",
-                    if (row.name != inp.label) "Real name: ${inp.label}" else "Hold OK to rename",
+                    "${repo.inputKind(inp.id).label} · HDMI input",
+                    if (row.name != inp.label) "Real name: ${inp.label}" else "Hold OK to rename or change the icon",
                 )
                 bottom = "▸ OK to switch to this input"
             }
@@ -482,13 +484,6 @@ class LauncherView(ctx: Context, private val repo: AppRepo, private val info: In
         return out
     }
 
-    /** Saved artwork for the app's last played item, pixelated to fit the 100x60 thumbnail. */
-    private fun savedArt(pkg: String): Bitmap? {
-        val f = WatchLog.artFile(context, pkg)
-        if (!f.exists()) return null
-        return pixelated("status", "$pkg:${f.lastModified()}", 40, 24) { BitmapFactory.decodeFile(f.path) }
-    }
-
     /** Now-playing artwork as a small pixelated square (live bitmap, else the saved one for that title). */
     private fun nowPlayingArt(np: NowPlaying): Bitmap? = pixelated("np", "${np.pkg}:${np.title}:${np.art != null}", 12, 12) {
         np.art ?: WatchLog.artFile(context, np.pkg).takeIf { it.exists() && WatchLog.get(context, np.pkg)?.title == np.title }
@@ -553,6 +548,7 @@ class LauncherView(ctx: Context, private val repo: AppRepo, private val info: In
         MenuAct.FAV -> if ((menuRow as? Row.App)?.fav == true) "Unfavorite" else "★ Favorite"
         MenuAct.RENAME -> "Rename"
         MenuAct.SERIES -> "Set series name"
+        MenuAct.ICON -> "Icon: ${(menuRow as? Row.Input)?.let { repo.inputKind(it.input.id).label } ?: ""}  (OK)"
         MenuAct.MOVE -> "Move"
         MenuAct.HIDE -> "Hide"
         MenuAct.CANCEL -> "Cancel"

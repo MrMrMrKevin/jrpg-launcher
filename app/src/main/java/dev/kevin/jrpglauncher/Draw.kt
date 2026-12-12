@@ -120,26 +120,20 @@ class Draw(ctx: Context) {
         rect(c, l, t, l + w, b, color); rect(c, r - w, t, r, b, color)
     }
 
-    /**
-     * 100x60-style pixel-art thumbnail placeholder (20x12 grid) tinted with [color]: night sky,
-     * moon, hills and a play triangle. Stands in for Watch Next thumbnails until a later version.
-     */
-    fun placeholder(c: Canvas, l: Float, t: Float, w: Float, h: Float, color: Int) {
-        rect(c, l - 3, t - 3, l + w + 3, t + h + 3, Colors.BORDER, 4f)
-        rect(c, l, t, l + w, t + h, Colors.OUTLINE)
-        val ux = w / 20f; val uy = h / 12f
-        fun p(x: Int, y: Int, pw: Int, ph: Int, col: Int) =
-            rect(c, l + x * ux, t + y * uy, l + (x + pw) * ux, t + (y + ph) * uy, col)
-        val sky1 = Colors.mix(color, Colors.OUTLINE, 0.82f)
-        val sky2 = Colors.mix(color, Colors.OUTLINE, 0.65f)
-        p(0, 0, 20, 4, sky1); p(0, 4, 20, 4, sky2)
-        p(3, 1, 1, 1, Colors.DIM1); p(8, 2, 1, 1, Colors.DIM2); p(12, 1, 1, 1, Colors.DIM1)
-        p(15, 1, 3, 3, Colors.mix(Colors.YELLOW, color, 0.25f)); p(17, 1, 1, 1, sky1)
-        val hills = intArrayOf(5, 5, 4, 4, 5, 6, 6, 5, 4, 3, 3, 4, 5, 5, 6, 6, 5, 4, 4, 5)
-        val hill = Colors.mix(color, Colors.OUTLINE, 0.45f)
-        for (x in 0 until 20) p(x, 12 - hills[x], 1, hills[x], hill)
-        p(0, 10, 20, 2, color)
-        // play triangle
-        p(9, 3, 1, 5, Colors.WHITE); p(10, 4, 1, 3, Colors.WHITE); p(11, 5, 1, 1, Colors.WHITE)
+    /** A [PixelIcons] grid in a white-framed dark square; '#' pixels use [main]. */
+    fun gridIcon(c: Canvas, rows: Array<String>, l: Float, t: Float, size: Float, main: Int) {
+        rect(c, l - 2, t - 2, l + size + 2, t + size + 2, Colors.BORDER, 4f)
+        rect(c, l, t, l + size, t + size, Colors.OUTLINE, 3f)
+        val pad = size * 0.1f
+        val u = (size - pad * 2) / 16f
+        for ((y, row) in rows.withIndex()) for ((x, ch) in row.withIndex()) {
+            val col = when (ch) {
+                '#' -> main; 'w' -> Colors.WHITE; 'g' -> Colors.DIM2; 'y' -> Colors.YELLOW
+                'r' -> Colors.RED; 'b' -> Colors.BLUE; 'G' -> Colors.GREEN; else -> continue
+            }
+            pix.color = col
+            c.drawRect(l + pad + x * u, t + pad + y * u, l + pad + (x + 1) * u, t + pad + (y + 1) * u, pix)
+        }
     }
+
 }

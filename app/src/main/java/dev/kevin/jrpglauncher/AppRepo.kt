@@ -105,6 +105,15 @@ class AppRepo(private val ctx: Context) {
         if (i >= 0 && j >= 0) { f[i] = b; f[j] = a; saveFavs(f) }
     }
 
+    // ---------------- HDMI input icons ----------------
+    fun inputKind(id: String): InputKind =
+        InputKind.values().firstOrNull { it.name == prefs.getString("icon_$id", null) } ?: InputKind.HDMI
+
+    fun nextInputKind(id: String) {
+        val n = InputKind.values().size
+        prefs.edit().putString("icon_$id", InputKind.values()[(inputKind(id).ordinal + 1) % n].name).apply()
+    }
+
     // ---------------- SYSTEM page order ----------------
     fun sysOrder(): List<SysItem> {
         val saved = prefs.getString("sys_order", "")!!.split(',')

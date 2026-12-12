@@ -16,8 +16,28 @@ enum class SysItem(val label: String) {
     SETTINGS("TV settings"),
 }
 
+/** Icon for each SYSTEM row. */
+val SysItem.icon: Array<String> get() = when (this) {
+    SysItem.COLOR -> PixelIcons.PALETTE
+    SysItem.SAVER -> PixelIcons.MOON
+    SysItem.SAVER_NOW -> PixelIcons.PLAY
+    SysItem.HIDDEN -> PixelIcons.EYE
+    SysItem.SOUND -> PixelIcons.SPEAKER
+    SysItem.NETWORK -> PixelIcons.WIFI
+    SysItem.SETTINGS -> PixelIcons.GEAR
+}
+
+/** What's plugged into an HDMI port; picked in the hold-OK menu, only changes the icon. */
+enum class InputKind(val label: String, val icon: Array<String>) {
+    HDMI("HDMI", PixelIcons.HDMI),
+    PC("PC", PixelIcons.PC),
+    CONSOLE("Game console", PixelIcons.CONSOLE),
+    TVBOX("TV box", PixelIcons.TVBOX),
+    DISC("Disc player", PixelIcons.DISC),
+}
+
 /** Hold-OK menu actions. */
-enum class MenuAct { FAV, RENAME, SERIES, MOVE, HIDE, CANCEL }
+enum class MenuAct { FAV, RENAME, SERIES, ICON, MOVE, HIDE, CANCEL }
 
 /** One row of the home list. */
 sealed class Row(val name: String, val color: Int) {

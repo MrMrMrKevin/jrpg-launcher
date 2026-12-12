@@ -250,7 +250,7 @@ class MainActivity : Activity() {
                 if (className(row.app.category, row.app.pkg) != "Music") MenuAct.SERIES else null,
                 if (view.tab == Tab.FAV || view.tab == Tab.APPS) MenuAct.MOVE else null,
                 MenuAct.HIDE, MenuAct.CANCEL)
-            is Row.Input -> listOf(MenuAct.RENAME, MenuAct.CANCEL)
+            is Row.Input -> listOf(MenuAct.RENAME, MenuAct.ICON, MenuAct.CANCEL)
             is Row.Sys -> listOf(MenuAct.RENAME, MenuAct.MOVE, MenuAct.CANCEL)
         }
         view.menuRow = row
@@ -261,6 +261,8 @@ class MainActivity : Activity() {
 
     private fun menuAction(act: MenuAct) {
         val row = view.menuRow
+        // Icon cycles PC / Game console / … and keeps the menu open so you can see each one.
+        if (act == MenuAct.ICON) { if (row is Row.Input) repo.nextInputKind(row.input.id); return }
         view.mode = Mode.HOME
         when (act) {
             MenuAct.FAV -> if (row is Row.App) {
@@ -278,6 +280,7 @@ class MainActivity : Activity() {
                     "Series name for ${row.name} (empty = none)")
                 view.mode = Mode.RENAME
             }
+            MenuAct.ICON -> {}
             MenuAct.MOVE -> view.mode = Mode.MOVE
             MenuAct.HIDE -> if (row is Row.App) {
                 repo.hide(row.app.pkg)
