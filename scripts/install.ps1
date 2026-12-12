@@ -10,7 +10,12 @@ if ($LASTEXITCODE -ne 0) { Write-Host "Install failed. Is the TV connected? (adb
 Write-Host "Allowing 'now playing' (media session access) ..."
 adb shell cmd notification allow_listener "$pkg/$pkg.MediaListener"
 
-Write-Host "Setting the pixel starfield screensaver ..."
+Write-Host "Allowing the photo screensaver to read /sdcard/Pictures/Screensaver ..."
+# Android 13+ uses READ_MEDIA_IMAGES, older uses READ_EXTERNAL_STORAGE; the one that doesn't apply just fails quietly.
+adb shell pm grant $pkg android.permission.READ_MEDIA_IMAGES 2>$null
+adb shell pm grant $pkg android.permission.READ_EXTERNAL_STORAGE 2>$null
+
+Write-Host "Setting the screensaver (photos or starfield, pick on the SYSTEM page) ..."
 adb shell settings put secure screensaver_components "$pkg/$pkg.StarDream"
 
 Write-Host "Making it the home screen ..."

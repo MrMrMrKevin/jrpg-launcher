@@ -2,17 +2,27 @@
 
 A Final Fantasy-style pixel home screen for Android TV / Google TV (built for a Sony Bravia 8).
 
-## What's in v0.1
-- Boot title card ("LIVING ROOM"), skip with OK
-- App wheel in pixel font, each app in its own color, bobbing hand cursor
-- Hold OK on an app: Move / Hide
-- Clock + date, weather and sunrise/sunset (Open-Meteo, no key; edit LAT/LON/PLACE in `Info.kt`)
-- Now playing with progress bar, or "All is quiet…" when nothing plays
-- Status window: selected app, times opened, last opened
-- System window: Wi-Fi strength, audio output (volume bar when on TV speakers)
-- Quest log with rotating tips (calendar not linked yet)
-- BACK = quick settings: window color (Navy/Crimson/Forest/Black), show hidden apps, TV settings
-- Screensaver: pixel starfield with big clock
+## What's new in v0.2
+- The wheel is now a big list: 6 rows at a time, a color square per app, ▲ / ▼ N MORE when there's more
+- Pages with ◂▸: ★ FAV, APPS (favorites pinned on top), RECENT, INPUTS (HDMI + Live TV), SYSTEM
+- SYSTEM page replaces the old quick-settings popup: window color, screensaver mode and preview,
+  show hidden apps, sound / network / TV settings
+- BACK jumps to ★ FAV, first row
+- Hold OK on an app: ★ Favorite, Rename, Move, Hide. Hold OK on an input: Rename
+- JRPG name-entry screen (MENU or SEARCH opens the TV keyboard instead). Empty name = real name
+- Status window: thumbnail placeholder, class (Video/Music/Game/Other), times/last opened, ♛ Most played
+- Photo screensaver: shuffled slideshow from `/sdcard/Pictures/Screensaver` with fades and Ken Burns
+  pan/zoom, small clock window; falls back to the starfield when there are no photos
+
+## Photo screensaver
+    powershell -ExecutionPolicy Bypass -File .\scripts\push-photos.ps1 -Folder C:\Photos\TV          # add photos
+    powershell -ExecutionPolicy Bypass -File .\scripts\push-photos.ps1 -Folder C:\Photos\TV -Clear   # replace them
+
+Then pick Screensaver ◂ Photos ▸ on the SYSTEM page ("Screensaver now" previews it).
+
+## Also in v0.1
+- Boot title card, clock + weather + sunrise/sunset, now playing, System window (network + audio),
+  quest log from any iCal link, window transitions, pixel starfield screensaver
 
 ## Build
 **GitHub (no installs):** push this folder to a GitHub repo. The "Build APK" action runs automatically;
@@ -26,3 +36,9 @@ With the TV connected (`adb devices` shows `device`):
     powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Apk .\app-release.apk
 
 Undo: `.\scripts\restore.ps1`
+
+## Calendar and location
+In Google Calendar on a computer: Settings > your calendar > Integrate calendar > copy **Secret address in iCal format**. Then:
+
+    .\scripts\configure.ps1 -Ical "https://calendar.google.com/calendar/ical/.../basic.ics"
+    .\scripts\configure.ps1 -Place "San Diego" -Lat 32.72 -Lon -117.16   # optional, overrides the auto location

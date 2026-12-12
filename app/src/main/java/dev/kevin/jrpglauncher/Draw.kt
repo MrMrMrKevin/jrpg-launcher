@@ -76,7 +76,7 @@ class Draw(ctx: Context) {
         if (f > 0) rect(c, l + 2, t + 2, l + 2 + (r - l - 4) * f, b - 2, color, 1f)
     }
 
-    /** 20x14 pixel hand pointing right, scaled. flip=true points left. */
+    /** 20x14 pixel hand pointing left (finger tip at x=0), scaled. flip=true points right. */
     fun hand(c: Canvas, x: Float, y: Float, scale: Float, flip: Boolean = false) {
         // White glove pixels (x, y, w, h) on a 20x14 grid
         val white = arrayOf(
@@ -96,14 +96,40 @@ class Draw(ctx: Context) {
         dark.forEach { px(it, Colors.OUTLINE) }
     }
 
-    /** Simple pixel "TV" portrait tinted with the app color. */
-    fun portrait(c: Canvas, l: Float, t: Float, size: Float, color: Int) {
+    /** App icon in a portrait frame, drawn with hard pixels (no smoothing). */
+    fun pixelIcon(c: Canvas, bmp: Bitmap, l: Float, t: Float, size: Float) {
         rect(c, l - 2, t - 2, l + size + 2, t + size + 2, Colors.BORDER, 4f)
         rect(c, l, t, l + size, t + size, Colors.OUTLINE, 3f)
-        val u = size / 12f
-        fun p(x: Int, y: Int, w: Int, h: Int, col: Int) = rect(c, l + x * u, t + y * u, l + (x + w) * u, t + (y + h) * u, col)
-        p(2, 3, 8, 5, color); p(3, 4, 6, 3, Color.parseColor("#1A0507"))
-        p(4, 5, 1, 1, Colors.YELLOW); p(7, 5, 1, 1, Colors.YELLOW)
-        p(5, 8, 2, 1, color); p(4, 9, 4, 1, color)
+        pix.isFilterBitmap = false
+        c.drawBitmap(bmp, null, RectF(l, t, l + size, t + size), pix)
+    }
+
+    /** Rectangle outline. */
+    fun box(c: Canvas, l: Float, t: Float, r: Float, b: Float, color: Int, w: Float = 3f) {
+        rect(c, l, t, r, t + w, color); rect(c, l, b - w, r, b, color)
+        rect(c, l, t, l + w, b, color); rect(c, r - w, t, r, b, color)
+    }
+
+    /**
+     * 100x60-style pixel-art thumbnail placeholder (20x12 grid) tinted with [color]: night sky,
+     * moon, hills and a play triangle. Stands in for Watch Next thumbnails until a later version.
+     */
+    fun placeholder(c: Canvas, l: Float, t: Float, w: Float, h: Float, color: Int) {
+        rect(c, l - 3, t - 3, l + w + 3, t + h + 3, Colors.BORDER, 4f)
+        rect(c, l, t, l + w, t + h, Colors.OUTLINE)
+        val ux = w / 20f; val uy = h / 12f
+        fun p(x: Int, y: Int, pw: Int, ph: Int, col: Int) =
+            rect(c, l + x * ux, t + y * uy, l + (x + pw) * ux, t + (y + ph) * uy, col)
+        val sky1 = Colors.mix(color, Colors.OUTLINE, 0.82f)
+        val sky2 = Colors.mix(color, Colors.OUTLINE, 0.65f)
+        p(0, 0, 20, 4, sky1); p(0, 4, 20, 4, sky2)
+        p(3, 1, 1, 1, Colors.DIM1); p(8, 2, 1, 1, Colors.DIM2); p(12, 1, 1, 1, Colors.DIM1)
+        p(15, 1, 3, 3, Colors.mix(Colors.YELLOW, color, 0.25f)); p(17, 1, 1, 1, sky1)
+        val hills = intArrayOf(5, 5, 4, 4, 5, 6, 6, 5, 4, 3, 3, 4, 5, 5, 6, 6, 5, 4, 4, 5)
+        val hill = Colors.mix(color, Colors.OUTLINE, 0.45f)
+        for (x in 0 until 20) p(x, 12 - hills[x], 1, hills[x], hill)
+        p(0, 10, 20, 2, color)
+        // play triangle
+        p(9, 3, 1, 5, Colors.WHITE); p(10, 4, 1, 3, Colors.WHITE); p(11, 5, 1, 1, Colors.WHITE)
     }
 }

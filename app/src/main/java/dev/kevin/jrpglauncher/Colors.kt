@@ -7,6 +7,7 @@ object Colors {
     val BORDER = Color.parseColor("#D8DBE8")
     val OUTLINE = Color.parseColor("#0A0F33")
     val YELLOW = Color.parseColor("#FFE28A")
+    val LIST = Color.parseColor("#C3CBFF")
     val DIM1 = Color.parseColor("#A9B2E6")
     val DIM2 = Color.parseColor("#7F8BC8")
     val DIM3 = Color.parseColor("#5F6AA8")
@@ -53,6 +54,12 @@ object Colors {
         val p = pkg.lowercase()
         for ((k, v) in APP_COLORS) if (p.contains(k)) return Color.parseColor(v)
         return YELLOW
+    }
+
+    /** Linear mix: t=0 gives a, t=1 gives b. */
+    fun mix(a: Int, b: Int, t: Float): Int {
+        fun ch(x: Int, y: Int) = (x + (y - x) * t).toInt().coerceIn(0, 255)
+        return Color.rgb(ch(Color.red(a), Color.red(b)), ch(Color.green(a), Color.green(b)), ch(Color.blue(a), Color.blue(b)))
     }
 
     fun withAlpha(c: Int, a: Int) = Color.argb(a, Color.red(c), Color.green(c), Color.blue(c))

@@ -1,14 +1,20 @@
 package dev.kevin.jrpglauncher
 
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.Context
 import android.content.Intent
+import android.media.tv.TvContract
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.text.InputFilter
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
 
 class MainActivity : Activity() {
     private lateinit var repo: AppRepo
@@ -16,7 +22,13 @@ class MainActivity : Activity() {
     private lateinit var view: LauncherView
     private val h = Handler(Looper.getMainLooper())
     private var longPressed = false
-    private var lastWeather = 0L
+    private var swallowOkUp = false   // OK was handled on key-down (name entry); ignore its key-up
+
+    // Next time each background fetch may run; a failure retries after a minute.
+    @Volatile private var nextWeather = 0L
+    @Volatile private var nextCalendar = 0L
+    @Volatile private var weatherBusy = false
+    @Volatile private var calendarBusy = false
 
     companion object { private var bootShown = false }
 
@@ -24,12 +36,27 @@ class MainActivity : Activity() {
         override fun run() {
             if (view.mode != Mode.BOOT) {
                 view.nowPlaying = info.nowPlaying()
-                view.wifiBars = info.wifiBars()
+                view.net = info.network()
                 view.audio = info.audioOutput()
             }
-            if (System.currentTimeMillis() - lastWeather > 30 * 60_000L) {
-                lastWeather = System.currentTimeMillis()
-                Thread { info.fetchWeather(); h.post { view.invalidate() } }.start()
+            val now = System.currentTimeMillis()
+            if (now >= nextWeather && !weatherBusy) {
+                weatherBusy = true
+                Thread {
+                    val ok = info.fetchWeather()
+                    nextWeather = System.currentTimeMillis() + if (ok) 30 * 60_000L else 60_000L
+                    weatherBusy = false
+                    h.post { view.invalidate() }
+                }.start()
+            }
+            if (now >= nextCalendar && !calendarBusy) {
+                calendarBusy = true
+                Thread {
+                    val ok = info.fetchCalendar()
+                    nextCalendar = System.currentTimeMillis() + if (ok) 15 * 60_000L else 60_000L
+                    calendarBusy = false
+                    h.post { view.invalidate() }
+                }.start()
             }
             view.invalidate()
             h.postDelayed(this, 400)
@@ -39,6 +66,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        applyConfig(intent)
         repo = AppRepo(this)
         info = Info(this)
         view = LauncherView(this, repo, info)
@@ -47,38 +75,76 @@ class MainActivity : Activity() {
             View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
         setContentView(view)
         repo.reload()
+        view.inputs = info.inputs()
+        // Start on the ★ FAV page, or on APPS until there are favorites.
+        view.goTo(if (repo.favApps().isEmpty()) Tab.APPS else Tab.FAV, 0)
         if (!bootShown) {
             bootShown = true
             view.mode = Mode.BOOT
             h.postDelayed({ if (view.mode == Mode.BOOT) view.mode = Mode.HOME }, 3000)
-        } else view.mode = Mode.HOME
+        } else { view.mode = Mode.HOME; view.playIntro() }
+    }
+
+    // The ticker runs while the launcher is visible (even behind the TV's volume pop-up).
+    override fun onStart() {
+        super.onStart()
+        h.removeCallbacks(tick)
+        h.post(tick)
+    }
+
+    override fun onRestart() {
+        super.onRestart()
+        // Coming back from an app: replay the window-open transition.
+        if (view.mode != Mode.BOOT) { view.mode = Mode.HOME; view.playIntro() }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        h.removeCallbacks(tick)
     }
 
     override fun onResume() {
         super.onResume()
         repo.reload()
-        if (view.sel >= repo.apps.size) view.sel = 0
-        h.removeCallbacks(tick)
-        h.post(tick)
-    }
-
-    override fun onPause() {
-        super.onPause()
-        h.removeCallbacks(tick)
+        view.inputs = info.inputs()
+        view.clampSel()
     }
 
     // Pressing Home while already home: just close any menu.
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
+        applyConfig(intent)
         if (view.mode != Mode.BOOT) view.mode = Mode.HOME
         view.invalidate()
+    }
+
+    /**
+     * Settings sent by scripts/configure.ps1 over adb, e.g.
+     * am start -n dev.kevin.jrpglauncher/.MainActivity --es ical '<url>' --es place 'Home' --es lat 1.2 --es lon 3.4
+     */
+    private fun applyConfig(i: Intent?) {
+        val extras = i?.extras ?: return
+        val prefs = getSharedPreferences("launcher", Context.MODE_PRIVATE).edit()
+        var changed = false
+        for (k in listOf("ical", "place", "lat", "lon")) {
+            if (extras.containsKey(k)) {
+                val v = extras.getString(k)?.trim().orEmpty()
+                if (v.isEmpty()) prefs.remove(k) else prefs.putString(k, v)
+                changed = true
+            }
+        }
+        if (changed) {
+            prefs.apply()
+            nextWeather = 0L; nextCalendar = 0L
+            if (::info.isInitialized) { info.quests = null }
+        }
     }
 
     private fun isOk(k: Int) = k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER ||
         k == KeyEvent.KEYCODE_NUMPAD_ENTER || k == KeyEvent.KEYCODE_BUTTON_A
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        val n = repo.apps.size
+        if (view.mode == Mode.RENAME) return renameKey(keyCode, event)
         if (isOk(keyCode)) {
             if (event.repeatCount == 0) { event.startTracking(); longPressed = false }
             return true
@@ -86,41 +152,36 @@ class MainActivity : Activity() {
         when (view.mode) {
             Mode.BOOT -> { view.mode = Mode.HOME }
             Mode.HOME -> when (keyCode) {
-                KeyEvent.KEYCODE_DPAD_UP -> if (n > 0) view.sel = (view.sel - 1 + n) % n
-                KeyEvent.KEYCODE_DPAD_DOWN -> if (n > 0) view.sel = (view.sel + 1) % n
-                KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_MENU -> { view.menuSel = 0; view.mode = Mode.QUICK }
+                KeyEvent.KEYCODE_DPAD_UP -> view.sel = view.sel - 1
+                KeyEvent.KEYCODE_DPAD_DOWN -> view.sel = view.sel + 1
+                KeyEvent.KEYCODE_DPAD_LEFT -> sideways(-1)
+                KeyEvent.KEYCODE_DPAD_RIGHT -> sideways(1)
+                // Back jumps to the first favorite (or does nothing if already there).
+                KeyEvent.KEYCODE_BACK -> if (view.tab != Tab.FAV || view.sel != 0) view.goTo(Tab.FAV, 0)
+                KeyEvent.KEYCODE_MENU -> openMenu()
                 else -> return super.onKeyDown(keyCode, event)
             }
             Mode.MOVE -> when (keyCode) {
-                KeyEvent.KEYCODE_DPAD_UP -> if (view.sel > 0) { repo.swap(view.sel, view.sel - 1); view.sel-- }
-                KeyEvent.KEYCODE_DPAD_DOWN -> if (view.sel < n - 1) { repo.swap(view.sel, view.sel + 1); view.sel++ }
-                KeyEvent.KEYCODE_BACK -> { repo.saveOrder(); view.mode = Mode.HOME }
+                KeyEvent.KEYCODE_DPAD_UP -> moveBy(-1)
+                KeyEvent.KEYCODE_DPAD_DOWN -> moveBy(1)
+                KeyEvent.KEYCODE_BACK -> endMove()
                 else -> return true
             }
             Mode.APP_MENU -> when (keyCode) {
                 KeyEvent.KEYCODE_DPAD_UP -> view.menuSel = (view.menuSel - 1).coerceAtLeast(0)
-                KeyEvent.KEYCODE_DPAD_DOWN -> view.menuSel = (view.menuSel + 1).coerceAtMost(view.appMenu.size - 1)
-                KeyEvent.KEYCODE_BACK -> view.mode = Mode.HOME
-                else -> return true
-            }
-            Mode.QUICK -> when (keyCode) {
-                KeyEvent.KEYCODE_DPAD_UP -> view.menuSel = (view.menuSel - 1).coerceAtLeast(0)
-                KeyEvent.KEYCODE_DPAD_DOWN -> view.menuSel = (view.menuSel + 1).coerceAtMost(view.quickItems.size - 1)
-                KeyEvent.KEYCODE_DPAD_LEFT -> if (view.menuSel == 0) cycleTheme(-1)
-                KeyEvent.KEYCODE_DPAD_RIGHT -> if (view.menuSel == 0) cycleTheme(1)
+                KeyEvent.KEYCODE_DPAD_DOWN -> view.menuSel = (view.menuSel + 1).coerceAtMost(view.menuItems.size - 1)
                 KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_MENU -> view.mode = Mode.HOME
                 else -> return true
             }
+            Mode.RENAME -> {}
         }
         view.invalidate()
         return true
     }
 
     override fun onKeyLongPress(keyCode: Int, event: KeyEvent): Boolean {
-        if (isOk(keyCode) && view.mode == Mode.HOME && repo.apps.isNotEmpty()) {
+        if (isOk(keyCode) && view.mode == Mode.HOME && openMenu()) {
             longPressed = true
-            view.menuSel = 0
-            view.mode = Mode.APP_MENU
             view.invalidate()
             return true
         }
@@ -129,46 +190,201 @@ class MainActivity : Activity() {
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
         if (!isOk(keyCode)) return super.onKeyUp(keyCode, event)
+        if (swallowOkUp) { swallowOkUp = false; return true }
         if (longPressed) { longPressed = false; return true }
         if (event.isCanceled) return true
         when (view.mode) {
             Mode.BOOT -> view.mode = Mode.HOME
-            Mode.HOME -> repo.apps.getOrNull(view.sel)?.let {
-                if (!repo.launch(it.pkg)) view.showToast("Couldn't open ${it.label}")
+            Mode.HOME -> when (val row = view.current()) {
+                is Row.App -> if (!repo.launch(row.app.pkg)) view.showToast("Couldn't open ${row.name}")
+                is Row.Input -> switchInput(row)
+                is Row.Sys -> systemAction(row.item)
+                null -> {}
             }
-            Mode.MOVE -> { repo.saveOrder(); view.mode = Mode.HOME }
-            Mode.APP_MENU -> {
-                val app = repo.apps.getOrNull(view.sel)
-                when (view.menuSel) {
-                    0 -> view.mode = Mode.MOVE
-                    1 -> {
-                        if (app != null) {
-                            repo.hide(app.pkg)
-                            view.showToast("${app.label} hidden")
-                        }
-                        if (view.sel >= repo.apps.size) view.sel = (repo.apps.size - 1).coerceAtLeast(0)
-                        view.mode = Mode.HOME
-                    }
-                    else -> view.mode = Mode.HOME
-                }
+            Mode.MOVE -> endMove()
+            Mode.APP_MENU -> menuAction(view.menuItems.getOrNull(view.menuSel) ?: MenuAct.CANCEL)
+            Mode.RENAME -> {}
+        }
+        view.invalidate()
+        return true
+    }
+
+    // ---------------- Home actions ----------------
+
+    /** Left/Right: change the value on SYSTEM's Window color / Screensaver rows, else turn the page. */
+    private fun sideways(dir: Int) {
+        val row = view.current()
+        if (view.tab == Tab.SYSTEM && row is Row.Sys && row.item == SysItem.COLOR) { cycleTheme(dir); return }
+        if (view.tab == Tab.SYSTEM && row is Row.Sys && row.item == SysItem.SAVER) { toggleSaver(); return }
+        view.switchTab(dir)
+        if (view.tab == Tab.INPUTS) { view.inputs = info.inputs(); view.clampSel() }
+    }
+
+    private fun systemAction(item: SysItem) = when (item) {
+        SysItem.COLOR -> cycleTheme(1)
+        SysItem.SAVER -> toggleSaver()
+        SysItem.SAVER_NOW -> try {
+            startActivity(Intent(this, SaverActivity::class.java))
+        } catch (e: Exception) { view.showToast("Couldn't start the screensaver") }
+        SysItem.HIDDEN -> {
+            val n = repo.hidden().size
+            if (n == 0) view.showToast("No hidden apps")
+            else { repo.unhideAll(); view.showToast("$n app${if (n == 1) "" else "s"} shown again") }
+        }
+        SysItem.SOUND -> openSettings(Settings.ACTION_SOUND_SETTINGS)
+        SysItem.NETWORK -> openSettings(Settings.ACTION_WIFI_SETTINGS)
+        SysItem.SETTINGS -> openSettings(Settings.ACTION_SETTINGS)
+    }
+
+    private fun switchInput(row: Row.Input) {
+        val inp = row.input
+        val uri = if (inp.passthrough) TvContract.buildChannelUriForPassthroughInput(inp.id)
+            else TvContract.buildChannelsUriForInput(inp.id)
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (e: Exception) { view.showToast("Couldn't switch to ${row.name}") }
+    }
+
+    /** Opens the hold-OK menu for the selected row. Returns false if that row has no menu. */
+    private fun openMenu(): Boolean {
+        val row = view.current() ?: return false
+        view.menuItems = when (row) {
+            is Row.App -> listOfNotNull(MenuAct.FAV, MenuAct.RENAME,
+                if (view.tab == Tab.FAV || view.tab == Tab.APPS) MenuAct.MOVE else null,
+                MenuAct.HIDE, MenuAct.CANCEL)
+            is Row.Input -> listOf(MenuAct.RENAME, MenuAct.CANCEL)
+            is Row.Sys -> return false
+        }
+        view.menuRow = row
+        view.menuSel = 0
+        view.mode = Mode.APP_MENU
+        return true
+    }
+
+    private fun menuAction(act: MenuAct) {
+        val row = view.menuRow
+        view.mode = Mode.HOME
+        when (act) {
+            MenuAct.FAV -> if (row is Row.App) {
+                val now = repo.toggleFav(row.app.pkg)
+                view.showToast(if (now) "★ ${row.name} added to favorites" else "${row.name} removed from favorites")
             }
-            Mode.QUICK -> when (view.menuSel) {
-                0 -> cycleTheme(1)
-                1 -> { repo.unhideAll(); view.showToast("All apps shown"); view.mode = Mode.HOME }
-                2 -> {
-                    view.mode = Mode.HOME
-                    try { startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                    catch (e: Exception) { view.showToast("Settings not available") }
-                }
-                else -> view.mode = Mode.HOME
+            MenuAct.RENAME -> when (row) {
+                is Row.App -> startRename(row.app.pkg, row.app.original, row.name, row.color)
+                is Row.Input -> startRename(row.input.id, row.input.label, row.name, row.color)
+                else -> {}
+            }
+            MenuAct.MOVE -> view.mode = Mode.MOVE
+            MenuAct.HIDE -> if (row is Row.App) {
+                repo.hide(row.app.pkg)
+                view.showToast("${row.name} hidden")
+            }
+            MenuAct.CANCEL -> {}
+        }
+        view.clampSel()
+    }
+
+    /** Moves the selected app one row. FAV reorders favorites; APPS reorders within favorites or within the rest. */
+    private fun moveBy(dir: Int) {
+        val rows = view.rows()
+        val a = rows.getOrNull(view.sel) as? Row.App ?: return
+        val b = rows.getOrNull(view.sel + dir) as? Row.App ?: return
+        when {
+            a.fav && b.fav -> repo.swapFav(a.app.pkg, b.app.pkg)
+            !a.fav && !b.fav -> repo.swapApps(a.app.pkg, b.app.pkg)
+            else -> { view.showToast("Favorites stay pinned on top"); return }
+        }
+        view.sel = view.sel + dir
+    }
+
+    private fun endMove() { repo.saveOrder(); view.mode = Mode.HOME }
+
+    // ---------------- Name entry ----------------
+
+    private fun startRename(key: String, original: String, current: String, color: Int) {
+        view.name.start(key, original, current, color)
+        view.mode = Mode.RENAME
+    }
+
+    private fun renameKey(keyCode: Int, event: KeyEvent): Boolean {
+        val ne = view.name
+        when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP -> ne.move(0, -1)
+            KeyEvent.KEYCODE_DPAD_DOWN -> ne.move(0, 1)
+            KeyEvent.KEYCODE_DPAD_LEFT -> ne.move(-1, 0)
+            KeyEvent.KEYCODE_DPAD_RIGHT -> ne.move(1, 0)
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_BUTTON_A -> {
+                swallowOkUp = true
+                if (event.repeatCount == 0 && ne.press()) finishRename()
+            }
+            // Back deletes a letter; on an empty name it leaves without saving.
+            KeyEvent.KEYCODE_BACK -> if (!ne.delete()) view.mode = Mode.HOME
+            KeyEvent.KEYCODE_DEL -> ne.delete()
+            KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_SEARCH -> keyboardDialog()
+            else -> {
+                // A real keyboard can type directly.
+                val ch = event.unicodeChar.toChar().uppercaseChar()
+                if (ch == ' ' || ch in NameEntry.CHARS) ne.type(ch) else return super.onKeyDown(keyCode, event)
             }
         }
         view.invalidate()
         return true
     }
 
+    private fun finishRename() {
+        val ne = view.name
+        val s = ne.text.toString().trim()
+        val restore = s.isEmpty() || s == ne.original
+        repo.setName(ne.key, if (restore) "" else s)
+        view.showToast(if (restore) "Name restored: ${ne.original}" else "Renamed to $s")
+        view.mode = Mode.HOME
+        view.clampSel()
+    }
+
+    /** Fallback: the TV's own on-screen keyboard in a plain dialog. */
+    private fun keyboardDialog() {
+        val ne = view.name
+        val et = EditText(this).apply {
+            setText(ne.text.toString())
+            setSingleLine()
+            filters = arrayOf(InputFilter.LengthFilter(NameEntry.MAX))
+            imeOptions = EditorInfo.IME_ACTION_DONE
+            setSelection(text.length)
+        }
+        fun save() { ne.text.clear(); ne.text.append(et.text.toString().take(NameEntry.MAX)); finishRename() }
+        val dlg = AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("Rename ${ne.original}")
+            .setMessage("Leave empty to restore the real name.")
+            .setView(et)
+            .setPositiveButton("Save") { _, _ -> save() }
+            .setNegativeButton("Cancel", null)
+            .create()
+        et.setOnEditorActionListener { _, id, _ ->
+            if (id == EditorInfo.IME_ACTION_DONE) { save(); dlg.dismiss(); true } else false
+        }
+        dlg.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+        dlg.setOnDismissListener { view.invalidate() }
+        dlg.show()
+        et.requestFocus()
+    }
+
+    // ---------------- helpers ----------------
+
+    private fun openSettings(action: String) {
+        try { startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        catch (e: Exception) {
+            try { startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            catch (e2: Exception) { view.showToast("Settings not available") }
+        }
+    }
+
     private fun cycleTheme(dir: Int) {
         val n = Colors.THEMES.size
         repo.theme = ((repo.theme + dir) % n + n) % n
+    }
+
+    private fun toggleSaver() {
+        repo.saver = if (repo.saver == "photos") "stars" else "photos"
+        view.showToast(if (repo.saver == "photos") "Screensaver: Photos" else "Screensaver: Starfield")
     }
 }

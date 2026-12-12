@@ -5,59 +5,168 @@ import android.graphics.Canvas
 import android.os.SystemClock
 import android.view.View
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-enum class Mode { BOOT, HOME, MOVE, APP_MENU, QUICK }
+enum class Mode { BOOT, HOME, MOVE, APP_MENU, RENAME }
 
 /** Draws every screen on a 1280x720 design canvas, scaled to the real screen. */
 class LauncherView(ctx: Context, private val repo: AppRepo, private val info: Info) : View(ctx) {
     private val d = Draw(ctx)
 
+    companion object {
+        const val VISIBLE = 6       // rows shown at once
+        const val ROW_H = 72f
+        const val LIST_TOP = 140f
+    }
+
+    private val overlays = setOf(Mode.APP_MENU)
     var mode = Mode.BOOT
-    var sel = 0
+        set(v) {
+            if (v in overlays && field != v) overlayStart = SystemClock.uptimeMillis()
+            if (field == Mode.BOOT && v != Mode.BOOT) playIntro()
+            field = v
+        }
+
+    // ---------------- Pages and selection (remembered per page) ----------------
+    var tab = Tab.FAV
+        private set
+    private val sels = IntArray(Tab.values().size)
+    private val tops = IntArray(Tab.values().size)
+
+    var sel: Int
+        get() = sels[tab.ordinal]
+        set(v) { sels[tab.ordinal] = v; clampSel() }
+
     var menuSel = 0
+    var menuItems: List<MenuAct> = emptyList()
+    var menuRow: Row? = null
+    val name = NameEntry()
+
     var nowPlaying: NowPlaying? = null
-    var wifiBars = -1
+    var net = Net("Network", false, false, -1)
     var audio = "TV Speakers"
+    var inputs: List<TvIn> = emptyList()
     var toast: String? = null
     var toastUntil = 0L
 
-    val appMenu = listOf("Move", "Hide", "Cancel")
-    val quickItems = listOf("Window color", "Show hidden apps", "TV settings", "Close")
+    fun rows(t: Tab = tab): List<Row> = when (t) {
+        Tab.FAV -> repo.favApps().map { Row.App(it, true) }
+        Tab.APPS -> {
+            val fav = repo.favApps()
+            val f = fav.map { it.pkg }.toSet()
+            fav.map { Row.App(it, true) } + repo.apps.filter { it.pkg !in f }.map { Row.App(it, false) }
+        }
+        Tab.RECENT -> {
+            val f = repo.favorites().toSet()
+            repo.apps.filter { repo.lastOpened(it.pkg) > 0 }
+                .sortedByDescending { repo.lastOpened(it.pkg) }
+                .map { Row.App(it, it.pkg in f) }
+        }
+        Tab.INPUTS -> inputs.map { Row.Input(it, repo.customName(it.id) ?: it.label) }
+        Tab.SYSTEM -> SysItem.values().map { Row.Sys(it) }
+    }
+
+    fun current(): Row? = rows().getOrNull(sel)
+
+    /** Keeps the selection inside the list and scrolls one row at a time to keep it visible. */
+    fun clampSel(n: Int = rows().size) {
+        val i = tab.ordinal
+        sels[i] = if (n == 0) 0 else sels[i].coerceIn(0, n - 1)
+        if (sels[i] < tops[i]) tops[i] = sels[i]
+        if (sels[i] >= tops[i] + VISIBLE) tops[i] = sels[i] - VISIBLE + 1
+        tops[i] = tops[i].coerceIn(0, maxOf(0, n - VISIBLE))
+    }
+
+    fun switchTab(dir: Int) {
+        val n = Tab.values().size
+        tab = Tab.values()[((tab.ordinal + dir) % n + n) % n]
+        clampSel()
+    }
+
+    fun goTo(t: Tab, row: Int) { tab = t; sels[t.ordinal] = row; clampSel() }
 
     private val timeFmt = SimpleDateFormat("h:mm", Locale.US)
     private val dateFmt = SimpleDateFormat("EEE · MMM d", Locale.US)
+    private val questTime = SimpleDateFormat("h:mm a", Locale.US)
+    private val questDay = SimpleDateFormat("EEE", Locale.US)
     private val tips = listOf(
-        "Hold OK on an app to move or hide it.",
-        "Press BACK for quick settings.",
-        "Change window colors in quick settings.",
-        "The screensaver starts after the TV is idle.",
+        "Hold OK on an app to favorite, rename, move or hide it.",
+        "◂▸ flips pages: FAV, APPS, RECENT, INPUTS, SYSTEM.",
+        "Press BACK to jump to your ★ favorites.",
+        "Change window colors on the SYSTEM page.",
+        "Put photos in Pictures/Screensaver for a photo screensaver.",
     )
 
     init { isFocusable = false }
 
     fun showToast(s: String) { toast = s; toastUntil = SystemClock.uptimeMillis() + 2500 }
 
+    // ---------------- Final Fantasy-style window transitions ----------------
+    private var introStart = 0L
+    private var overlayStart = 0L
+    private var animating = false
+
+    /** Fade in from black and unfold every window, one after another. */
+    fun playIntro() { introStart = SystemClock.uptimeMillis(); invalidate() }
+
+    private fun progress(start: Long, delay: Long, dur: Long = 200L): Float {
+        val p = ((SystemClock.uptimeMillis() - start - delay).toFloat() / dur).coerceIn(0f, 1f)
+        if (p < 1f) animating = true
+        return p
+    }
+
+    /**
+     * Draws a window that opens like a JRPG menu: a thin line grows out from the middle, then
+     * the window drops open. Returns true once fully open, so the caller can draw its contents.
+     */
+    private fun win(c: Canvas, l: Float, t: Float, r: Float, b: Float, th: Colors.WinTheme, p: Float,
+                    border: Int = Colors.BORDER): Boolean {
+        if (p >= 1f) { d.window(c, l, t, r, b, th, border); return true }
+        if (p <= 0f) return false
+        val wP = (p / 0.4f).coerceAtMost(1f)
+        val hP = ((p - 0.4f) / 0.6f).coerceIn(0f, 1f)
+        val ease = 1f - (1f - hP) * (1f - hP)
+        val cx = (l + r) / 2; val cy = (t + b) / 2
+        val hw = (r - l) / 2 * wP
+        val hh = maxOf(6f, (b - t) / 2 * ease)
+        d.window(c, cx - hw, cy - hh, cx + hw, cy + hh, th, border)
+        return false
+    }
+
+    private fun introP(k: Int) = progress(introStart, 60L + k * 45L)
+    private fun overlayP(k: Int) = progress(overlayStart, k * 60L, 160L)
+
     private val bob: Boolean get() = (SystemClock.uptimeMillis() / 400) % 2 == 0L
     private val theme get() = Colors.THEMES[repo.theme % Colors.THEMES.size]
 
     override fun onDraw(c: Canvas) {
+        animating = false
         val s = minOf(width / 1280f, height / 720f)
         c.save()
         c.translate((width - 1280 * s) / 2, (height - 720 * s) / 2)
         c.scale(s, s)
         d.background(c, 1280f, 720f)
-        if (mode == Mode.BOOT) drawBoot(c) else {
-            drawHome(c)
-            if (mode == Mode.APP_MENU) drawAppMenu(c)
-            if (mode == Mode.QUICK) drawQuick(c)
+        when (mode) {
+            Mode.BOOT -> drawBoot(c)
+            Mode.RENAME -> drawRename(c)
+            else -> {
+                drawHome(c)
+                if (mode == Mode.APP_MENU) drawAppMenu(c)
+            }
+        }
+        if (mode != Mode.BOOT) {
             val t = toast
             if (t != null) {
                 if (SystemClock.uptimeMillis() < toastUntil) drawToast(c, t) else toast = null
             }
+            // Fade up from black
+            val f = progress(introStart, 0L, 260L)
+            if (f < 1f) d.rect(c, -2000f, -2000f, 3280f, 2720f, Colors.withAlpha(0xFF000000.toInt(), ((1f - f) * 255).toInt()))
         }
         c.restore()
+        if (animating || mode == Mode.RENAME) postInvalidateOnAnimation()
     }
 
     // ---------------- Boot title card ----------------
@@ -72,73 +181,133 @@ class LauncherView(ctx: Context, private val repo: AppRepo, private val info: In
     // ---------------- Home ----------------
     private fun drawHome(c: Canvas) {
         val th = theme
-        val apps = repo.apps
+        val rows = rows()
+        clampSel(rows.size)
+        val cur = rows.getOrNull(sel)
 
-        // Header
-        d.window(c, 36f, 32f, 576f, 80f, th)
-        d.txt(c, if (mode == Mode.MOVE) "MOVING" else "APPS", 56f, 63f, 13f,
-            if (mode == Mode.MOVE) Colors.YELLOW else Colors.WHITE, true)
-        if (apps.isNotEmpty()) d.txt(c, "${sel + 1} / ${apps.size}", 556f, 63f, 13f, Colors.YELLOW, true, 2)
-
-        // Wheel
-        d.window(c, 36f, 96f, 576f, 648f, th)
-        drawWheel(c, apps)
+        if (win(c, 36f, 32f, 576f, 80f, th, introP(0))) drawTabs(c)
+        if (win(c, 36f, 96f, 576f, 648f, th, introP(1))) drawList(c, rows)
 
         // Right column
         val L = 600f; val R = 1244f
         drawClock(c, L, R, th)
-        drawStatus(c, L, R, th, apps.getOrNull(sel))
+        drawStatus(c, L, R, th, cur)
         drawSystem(c, L, R, th)
         drawQuest(c, L, R, th)
 
         // Help bar
-        d.window(c, 36f, 664f, 1244f, 704f, th)
-        val help = when (mode) {
-            Mode.MOVE -> "▲▼ Move app      OK / BACK Done"
-            else -> "▲▼ Choose      OK Open      Hold OK Move / Hide      BACK Quick settings"
-        }
-        d.txt(c, help, 640f, 691f, 17f, Colors.WHITE, false, 1)
+        if (win(c, 36f, 664f, 1244f, 704f, th, introP(7)))
+            d.txt(c, helpText(cur), 640f, 691f, 17f, Colors.WHITE, false, 1, maxW = 1180f)
     }
 
-    private fun drawWheel(c: Canvas, apps: List<AppEntry>) {
-        if (apps.isEmpty()) {
-            d.txt(c, "No apps found", 306f, 380f, 20f, Colors.DIM1, true, 1); return
+    private fun helpText(cur: Row?): String = when {
+        mode == Mode.MOVE -> "▲▼ Move app      OK / BACK Done"
+        mode == Mode.APP_MENU -> "▲▼ Choose      OK Select      BACK Close"
+        tab == Tab.INPUTS -> "◂▸ Page    ▲▼ Choose    OK Switch input    Hold OK Rename    BACK ★ Favorites"
+        tab == Tab.SYSTEM && cur is Row.Sys && (cur.item == SysItem.COLOR || cur.item == SysItem.SAVER) ->
+            "◂▸ Change    ▲▼ Choose    OK Change    (◂▸ turns pages on the other rows)"
+        tab == Tab.SYSTEM -> "◂▸ Page    ▲▼ Choose    OK Select    BACK ★ Favorites"
+        else -> "◂▸ Page    ▲▼ Choose    OK Open    Hold OK Options    BACK ★ Favorites"
+    }
+
+    /** ◂  ★ FAV  APPS  RECENT  INPUTS  SYSTEM  ▸ */
+    private fun drawTabs(c: Canvas) {
+        d.txt(c, "◂", 50f, 64f, 20f, Colors.DIM1)
+        d.txt(c, "▸", 562f, 64f, 20f, Colors.DIM1, false, 2)
+        val tabs = Tab.values()
+        var fs = 13f
+        var widths = tabs.map { d.measure(it.label, fs, true) }
+        val left = 78f; val right = 534f
+        while (fs > 9f && widths.sum() + 4 * 12f > right - left) {
+            fs -= 1f; widths = tabs.map { d.measure(it.label, fs, true) }
         }
-        val sizes = mapOf(-3 to 16f, -2 to 20f, -1 to 24f, 0 to 34f, 1 to 24f, 2 to 20f, 3 to 16f)
-        val colors = mapOf(1 to Colors.DIM1, 2 to Colors.DIM2, 3 to Colors.DIM3)
-        val gaps = 14f
-        // Vertical layout around center
-        val heights = (-3..3).map { (sizes[it]!! + if (it == 0) 28f else 0f) }
-        val total = heights.sum() + gaps * 6
-        var y = 372f - total / 2
-        val wrap = apps.size > 7
-        for ((k, off) in (-3..3).withIndex()) {
-            val h = heights[k]
-            val idx = if (wrap) ((sel + off) % apps.size + apps.size) % apps.size else sel + off
-            if (idx in apps.indices && (wrap || true)) {
-                val a = apps[idx]
-                val size = sizes[off]!!
-                val label = a.label.uppercase()
-                if (off == 0) {
-                    val tint = if (mode == Mode.MOVE) Colors.YELLOW else a.color
-                    d.rect(c, 56f, y, 556f, y + h, Colors.withAlpha(tint, 32), 6f)
-                    var fs = size
-                    while (fs > 14f && d.measure(label, fs, true) > 400f) fs -= 2f
-                    val w = d.txt(c, label, 94f, y + h / 2 + fs / 2, fs, a.color, true, 0, Colors.OUTLINE)
-                    val handX = 94f + w + 14f + if (bob) 0f else 6f
-                    d.hand(c, handX, y + h / 2 - 14f, 2f, flip = true)
-                } else {
-                    d.txt(c, label, 94f, y + h / 2 + size / 2, size, colors[kotlin.math.abs(off)]!!, true, maxW = 440f)
-                }
-            }
-            y += h + gaps
+        val gap = (right - left - widths.sum()) / (tabs.size - 1)
+        var x = left
+        for ((i, t) in tabs.withIndex()) {
+            val on = t == tab
+            d.txt(c, t.label, x, 63f, fs, if (on) Colors.YELLOW else Colors.DIM3, true)
+            if (on) d.rect(c, x, 68f, x + widths[i], 70f, Colors.YELLOW)
+            x += widths[i] + gap
         }
+    }
+
+    private fun emptyText(): String = when (tab) {
+        Tab.FAV -> "No favorites yet. Hold OK on an app and pick ★ Favorite."
+        Tab.APPS -> "No apps found"
+        Tab.RECENT -> "Nothing opened from here yet."
+        Tab.INPUTS -> "No TV inputs found"
+        Tab.SYSTEM -> ""
+    }
+
+    private fun drawList(c: Canvas, rows: List<Row>) {
+        val top = tops[tab.ordinal]
+        val by = if (bob) 0f else 4f
+        if (rows.isEmpty()) {
+            d.txt(c, emptyText(), 306f, 372f, 18f, Colors.DIM1, false, 1, maxW = 500f)
+            return
+        }
+        if (top > 0) d.txt(c, "▲", 306f, 128f - by, 18f, Colors.YELLOW, false, 1)
+        val more = rows.size - (top + VISIBLE)
+        if (more > 0) {
+            val label = "$more MORE"
+            val w = d.measure("▼ ", 18f, false) + d.measure(label, 12f, true)
+            val x = 306f - w / 2
+            val aw = d.txt(c, "▼ ", x, 616f + by, 18f, Colors.YELLOW)
+            d.txt(c, label, x + aw, 615f + by, 12f, Colors.YELLOW, true)
+        }
+        for (k in 0 until VISIBLE) {
+            val i = top + k
+            val row = rows.getOrNull(i) ?: break
+            drawRow(c, row, LIST_TOP + k * ROW_H, i == sel)
+        }
+    }
+
+    private fun drawRow(c: Canvas, row: Row, y: Float, on: Boolean) {
+        val cy = y + ROW_H / 2
+        val moving = on && mode == Mode.MOVE
+        val focused = on && mode != Mode.APP_MENU
+        if (on) d.rect(c, 50f, y + 4, 562f, y + ROW_H - 4,
+            Colors.withAlpha(if (moving) Colors.YELLOW else row.color, if (focused) 36 else 18), 6f)
+        // Color square
+        val sq = if (on) 20f else 16f
+        d.rect(c, 60f, cy - sq / 2 - 2, 64f + sq, cy + sq / 2 + 2, Colors.OUTLINE)
+        d.rect(c, 62f, cy - sq / 2, 62f + sq, cy + sq / 2, row.color)
+
+        val value = rowValue(row)
+        val valueW = if (value != null) d.measure(value, 19f, false) + 12f else 0f
+        val fav = row is Row.App && row.fav
+        val label = row.name.uppercase()
+        val x = 98f
+        val starRoom = if (fav) 30f else 0f
+        if (on) {
+            val handRoom = 56f
+            val avail = 552f - valueW - x - starRoom - handRoom
+            var fs = 28f
+            while (fs > 16f && d.measure(label, fs, true) > avail) fs -= 2f
+            val w = d.txt(c, label, x, cy + fs / 2, fs, row.color, true, 0, Colors.OUTLINE, maxW = avail)
+            var hx = x + w + 10f
+            if (fav) { d.txt(c, "★", hx, cy + 10f, 26f, Colors.YELLOW, false, 0, Colors.OUTLINE); hx += starRoom }
+            if (focused) d.hand(c, hx + 4f + if (bob) 0f else 6f, cy - 14f, 2f)
+        } else {
+            val w = d.txt(c, label, x, cy + 11f, 22f, Colors.LIST, true, maxW = 552f - valueW - x - starRoom)
+            if (fav) d.txt(c, "★", x + w + 10f, cy + 9f, 22f, Colors.YELLOW)
+        }
+        if (value != null) d.txt(c, value, 552f, cy + 7f, 19f, if (on) Colors.YELLOW else Colors.DIM1, false, 2)
+    }
+
+    /** Right-aligned value on SYSTEM rows. */
+    private fun rowValue(row: Row): String? = if (row !is Row.Sys) null else when (row.item) {
+        SysItem.COLOR -> "◂ ${theme.name} ▸"
+        SysItem.SAVER -> if (repo.saver == "photos") "◂ Photos ▸" else "◂ Starfield ▸"
+        SysItem.HIDDEN -> "${repo.hidden().size} hidden"
+        else -> null
     }
 
     private fun drawClock(c: Canvas, L: Float, R: Float, th: Colors.WinTheme) {
-        d.window(c, L, 32f, R, 166f, th)
+        if (!win(c, L, 32f, R, 166f, th, introP(2))) return
         val w = info.weather
-        d.txt(c, w?.line ?: "${Info.PLACE} · weather loading…", L + 20, 62f, 18f, Colors.DIM1, maxW = 400f)
+        val wLine = w?.line ?: if (info.weatherFailed) "Weather unavailable · retrying…" else "Weather loading…"
+        d.txt(c, wLine, L + 20, 62f, 18f, Colors.DIM1, maxW = 400f)
         d.txt(c, w?.sun ?: "", L + 20, 88f, 16f, Colors.DIM1)
         val now = Date()
         d.txt(c, timeFmt.format(now), R - 20, 66f, 28f, Colors.YELLOW, true, 2)
@@ -163,87 +332,230 @@ class LauncherView(ctx: Context, private val repo: AppRepo, private val info: In
         }
     }
 
-    private fun drawStatus(c: Canvas, L: Float, R: Float, th: Colors.WinTheme, a: AppEntry?) {
-        val border = a?.color ?: Colors.BORDER
-        d.window(c, L, 180f, R, 330f, th, border)
+    // ---------------- Status window (y 180..330) ----------------
+    private var photoCount = 0
+    private var photoCountAt = 0L
+
+    private fun photos(): Int {
+        val now = SystemClock.uptimeMillis()
+        if (now - photoCountAt > 5000 || photoCountAt == 0L) { photoCount = Photos.list().size; photoCountAt = now }
+        return photoCount
+    }
+
+    private fun drawStatus(c: Canvas, L: Float, R: Float, th: Colors.WinTheme, row: Row?) {
+        val border = row?.color ?: Colors.BORDER
+        if (!win(c, L, 180f, R, 330f, th, introP(3), border)) return
         d.txt(c, "STATUS", L + 20, 204f, 11f, Colors.DIM2, true)
-        if (a == null) return
-        d.portrait(c, L + 20, 216f, 56f, a.color)
-        d.txt(c, a.label, L + 92, 240f, 24f, a.color, maxW = R - L - 120)
-        val n = repo.opens(a.pkg)
-        d.txt(c, if (n == 0) "Not opened from here yet" else "Opened $n time${if (n == 1) "" else "s"}",
-            L + 92, 264f, 15f, Colors.DIM1)
-        val last = repo.lastOpened(a.pkg)
-        d.txt(c, if (last == 0L) "Last opened: —" else "Last opened ${ago(last)}", L + 92, 286f, 15f, Colors.DIM1)
+        if (row == null) {
+            d.txt(c, emptyText().ifEmpty { "—" }, L + 20, 250f, 16f, Colors.DIM1, maxW = R - L - 40)
+            return
+        }
+        // Thumbnail box (pixel placeholder for now) and three lines of text beside it.
+        d.placeholder(c, L + 20, 216f, 100f, 60f, row.color)
+        val tx = L + 138; val tw = R - tx - 20
+        val lines: List<String>
+        val bottom: String
+        var badge: String? = null
+        when (row) {
+            is Row.App -> {
+                val a = row.app
+                if (row.fav) d.txt(c, "★ FAVORITE", R - 20, 204f, 11f, Colors.YELLOW, true, 2)
+                val n = repo.opens(a.pkg)
+                val last = repo.lastOpened(a.pkg)
+                val opened = if (n == 0) "Not opened from here yet"
+                    else "Opened $n time${if (n == 1) "" else "s"} · Last opened ${ago(last)}"
+                lines = listOf("Class: ${className(a.category)}", opened)
+                bottom = "▸ OK to open"
+                val max = repo.apps.maxOfOrNull { repo.opens(it.pkg) } ?: 0
+                if (n > 0 && n == max) badge = "♛ Most played"
+                d.txt(c, a.label + if (row.fav) " ★" else "", tx, 240f, 24f, a.color, maxW = tw)
+            }
+            is Row.Input -> {
+                val inp = row.input
+                d.txt(c, row.name, tx, 240f, 24f, row.color, maxW = tw)
+                lines = listOf(
+                    if (inp.passthrough) "Class: HDMI input" else "Class: Live TV",
+                    if (row.name != inp.label) "Real name: ${inp.label}" else "Hold OK to rename",
+                )
+                bottom = "▸ OK to switch to this input"
+            }
+            is Row.Sys -> {
+                d.txt(c, row.name, tx, 240f, 24f, row.color, maxW = tw)
+                val hidden = repo.hidden().size
+                lines = when (row.item) {
+                    SysItem.COLOR -> listOf("Now: ${theme.name}", "Changes the color of every window.")
+                    SysItem.SAVER -> listOf(
+                        if (repo.saver == "photos") "Now: Photos" else "Now: Starfield",
+                        photos().let { if (it == 0) "No photos in Pictures/Screensaver" else "$it photo${if (it == 1) "" else "s"} in Pictures/Screensaver" })
+                    SysItem.SAVER_NOW -> listOf("Preview the screensaver.", "Press any key to come back.")
+                    SysItem.HIDDEN -> listOf("$hidden app${if (hidden == 1) "" else "s"} hidden.", "Brings every hidden app back.")
+                    SysItem.SOUND -> listOf("Open the TV's sound settings.", "Speakers, soundbar, eARC.")
+                    SysItem.NETWORK -> listOf("Open Wi-Fi and network settings.", "")
+                    SysItem.SETTINGS -> listOf("Open the TV's settings.", "")
+                }
+                bottom = when (row.item) {
+                    SysItem.COLOR, SysItem.SAVER -> "▸ ◂▸ to change"
+                    SysItem.SAVER_NOW -> "▸ OK to start"
+                    SysItem.HIDDEN -> "▸ OK to show them"
+                    else -> "▸ OK to open"
+                }
+            }
+        }
+        d.txt(c, lines[0], tx, 264f, 15f, Colors.DIM1, maxW = tw)
+        d.txt(c, lines[1], tx, 286f, 15f, Colors.DIM1, maxW = tw)
         d.line(c, L + 16, 298f, R - 16, th.inner)
-        d.txt(c, "▸ OK to open", L + 20, 320f, 15f, Colors.YELLOW)
+        d.txt(c, bottom, L + 20, 320f, 15f, Colors.YELLOW, maxW = R - L - 220)
+        badge?.let { d.txt(c, it, R - 20, 320f, 15f, Colors.YELLOW, false, 2) }
     }
 
     private fun drawSystem(c: Canvas, L: Float, R: Float, th: Colors.WinTheme) {
-        d.window(c, L, 344f, R, 446f, th)
+        if (!win(c, L, 344f, R, 446f, th, introP(4))) return
         d.txt(c, "SYSTEM", L + 20, 368f, 11f, Colors.DIM2, true)
-        d.txt(c, "Wi-Fi", L + 20, 398f, 16f, Colors.WHITE)
-        val wifiText = when (wifiBars) { -1 -> "Wired / off"; 4 -> "Strong"; 3 -> "Good"; 2 -> "Fair"; else -> "Weak" }
-        val wifiColor = when (wifiBars) { 4, 3 -> Colors.GREEN; 2 -> Colors.AMBER; -1 -> Colors.DIM3; else -> Colors.RED }
-        d.bar(c, L + 120, 386f, R - 150, if (wifiBars < 0) 0f else (wifiBars + 1) / 5f, wifiColor)
-        d.txt(c, wifiText, R - 20, 398f, 16f, Colors.WHITE, false, 2)
+
+        // Network: full bar when online, empty when there's no internet.
+        val n = net
+        d.txt(c, n.kind, L + 20, 398f, 16f, Colors.WHITE)
+        val (netText, netColor) = when {
+            !n.connected -> "Offline" to Colors.RED
+            !n.online -> "No internet" to Colors.RED
+            n.kind == "Wi-Fi" -> when (n.bars) { 4 -> "Strong"; 3 -> "Good"; 2 -> "Fair"; else -> "Weak" } to Colors.GREEN
+            else -> "Connected" to Colors.GREEN
+        }
+        d.bar(c, L + 120, 386f, R - 150, if (n.online) 1f else 0f, netColor)
+        d.txt(c, netText, R - 20, 398f, 16f, if (n.online) Colors.WHITE else Colors.RED, false, 2)
+
+        // Audio: live media volume.
         d.txt(c, "Audio", L + 20, 430f, 16f, Colors.WHITE)
-        val speakers = audio == "TV Speakers"
-        d.bar(c, L + 120, 418f, R - 150, if (speakers) info.volumePercent() / 100f else 1f, Colors.BLUE)
+        d.bar(c, L + 120, 418f, R - 150, info.volumePercent() / 100f, Colors.BLUE)
         d.txt(c, audio, R - 20, 430f, 16f, Colors.WHITE, false, 2, maxW = 130f)
     }
 
     private fun drawQuest(c: Canvas, L: Float, R: Float, th: Colors.WinTheme) {
-        d.window(c, L, 460f, R, 648f, th)
+        if (!win(c, L, 460f, R, 648f, th, introP(5))) return
         d.txt(c, "QUEST LOG", L + 20, 484f, 11f, Colors.DIM2, true)
-        d.txt(c, "▸ Calendar not linked yet", L + 20, 514f, 16f, Colors.DIM1)
+        val qs = info.quests
+        if (qs.isNullOrEmpty()) {
+            d.txt(c, "▸ ${info.questStatus.ifEmpty { "Loading calendar…" }}", L + 20, 514f, 16f, Colors.DIM1, maxW = R - L - 40)
+        } else {
+            for ((i, q) in qs.withIndex()) {
+                val y = 514f + i * 24f
+                d.txt(c, whenLabel(q), L + 20, y, 15f, Colors.YELLOW)
+                d.txt(c, q.title, L + 150, y, 16f, Colors.WHITE, maxW = R - L - 170)
+            }
+        }
         val tip = tips[((System.currentTimeMillis() / 60000) % tips.size).toInt()]
         d.line(c, L + 16, 590f, R - 16, th.inner)
         d.txt(c, "TIP", L + 20, 620f, 10f, Colors.YELLOW, true)
-        d.txt(c, tip, L + 64, 622f, 16f, Colors.WHITE, maxW = R - L - 90)
+        d.txt(c, tip, L + 64, 622f, 16f, Colors.WHITE, maxW = R - L - 84)
     }
 
-    // ---------------- Overlays ----------------
-    private fun dim(c: Canvas) = d.rect(c, 0f, 0f, 1280f, 720f, Colors.withAlpha(Colors.BG, 150))
+    private fun whenLabel(q: Quest): String {
+        val today = Calendar.getInstance()
+        val day = Calendar.getInstance().apply { timeInMillis = q.start }
+        val diff = day.get(Calendar.DAY_OF_YEAR) - today.get(Calendar.DAY_OF_YEAR) +
+            (day.get(Calendar.YEAR) - today.get(Calendar.YEAR)) * 365
+        val dayStr = when (diff) { 0 -> "Today"; 1 -> "Tmrw"; else -> questDay.format(Date(q.start)) }
+        return if (q.allDay) "$dayStr · all day" else "$dayStr ${questTime.format(Date(q.start))}"
+    }
+
+    // ---------------- Hold-OK menu ----------------
+    private fun dim(c: Canvas) = d.rect(c, 0f, 0f, 1280f, 720f,
+        Colors.withAlpha(Colors.BG, (150 * progress(overlayStart, 0L, 120L)).toInt()))
+
+    fun menuLabel(a: MenuAct): String = when (a) {
+        MenuAct.FAV -> if ((menuRow as? Row.App)?.fav == true) "Unfavorite" else "★ Favorite"
+        MenuAct.RENAME -> "Rename"
+        MenuAct.MOVE -> "Move"
+        MenuAct.HIDE -> "Hide"
+        MenuAct.CANCEL -> "Cancel"
+    }
 
     private fun drawAppMenu(c: Canvas) {
-        val a = repo.apps.getOrNull(sel) ?: return
+        val row = menuRow ?: return
         dim(c)
-        val l = 440f; val r = 840f; val t = 250f
-        d.window(c, l, t, r, t + 56, theme)
-        d.txt(c, a.label.uppercase(), l + 20, t + 36, 14f, a.color, true, maxW = 360f)
-        d.window(c, l, t + 70, r, t + 70 + 40 + appMenu.size * 44f, theme)
-        drawOptions(c, appMenu, l, t + 90, r) { null }
+        val items = menuItems.map { menuLabel(it) }
+        val l = 440f; val r = 840f
+        val h = 56 + 14 + 40 + items.size * 44f
+        val t = ((720f - h) / 2).coerceAtLeast(40f)
+        if (win(c, l, t, r, t + 56, theme, overlayP(0)))
+            d.txt(c, row.name.uppercase(), l + 20, t + 36, 14f, row.color, true, maxW = 360f)
+        if (win(c, l, t + 70, r, t + 70 + 40 + items.size * 44f, theme, overlayP(1)))
+            drawOptions(c, items, l, t + 90, r)
     }
 
-    private fun drawQuick(c: Canvas) {
-        dim(c)
-        val l = 360f; val r = 920f; val t = 190f
-        d.window(c, l, t, r, t + 50, theme)
-        d.txt(c, "QUICK SETTINGS", l + 20, t + 33, 13f, Colors.WHITE, true)
-        d.window(c, l, t + 64, r, t + 64 + 40 + quickItems.size * 44f, theme)
-        drawOptions(c, quickItems, l, t + 84, r) { i ->
-            when (i) {
-                0 -> "◂ ${theme.name} ▸"
-                1 -> "${repo.hidden().size} hidden"
-                else -> null
-            }
-        }
-        val bt = t + 64 + 40 + quickItems.size * 44f + 14
-        d.window(c, l, bt, r, bt + 40, theme)
-        d.txt(c, "▲▼ Choose     ◂▸ Change     OK Select     BACK Close", 640f, bt + 27, 16f, Colors.WHITE, false, 1)
-    }
-
-    private fun drawOptions(c: Canvas, items: List<String>, l: Float, top: Float, r: Float, value: (Int) -> String?) {
+    private fun drawOptions(c: Canvas, items: List<String>, l: Float, top: Float, r: Float) {
         for ((i, it) in items.withIndex()) {
             val y = top + i * 44f
-            if (i == menuSel) {
-                d.rect(c, l + 14, y, r - 14, y + 40, Colors.withAlpha(Colors.YELLOW, 30), 6f)
-            }
-            val w = d.txt(c, it, l + 30, y + 28, 22f, if (i == menuSel) Colors.YELLOW else Colors.WHITE)
-            if (i == menuSel) d.hand(c, l + 40 + w + if (bob) 0f else 6f, y + 8, 1.6f, flip = true)
-            value(i)?.let { v -> d.txt(c, v, r - 30, y + 28, 20f, Colors.DIM1, false, 2) }
+            if (i == menuSel) d.rect(c, l + 14, y, r - 14, y + 40, Colors.withAlpha(Colors.YELLOW, 30), 6f)
+            val w = d.txt(c, it, l + 30, y + 28, 22f, if (i == menuSel) Colors.YELLOW else Colors.WHITE, maxW = r - l - 120)
+            if (i == menuSel) d.hand(c, l + 40 + w + if (bob) 0f else 6f, y + 8, 1.6f)
         }
+    }
+
+    // ---------------- Name entry ----------------
+    private fun drawRename(c: Canvas) {
+        val th = theme
+        val ne = name
+        val blink = (SystemClock.uptimeMillis() / 450) % 2 == 0L
+
+        // Typed name with one slot per letter and a blinking cursor.
+        d.window(c, 140f, 40f, 1140f, 170f, th)
+        d.txt(c, "NAME ENTRY", 164f, 70f, 11f, Colors.DIM2, true)
+        d.txt(c, "Real name: ${ne.original}", 1116f, 70f, 16f, Colors.DIM1, false, 2, maxW = 560f)
+        val fs = 36f
+        val slot = d.measure("W", fs, true)
+        val x0 = 640f - slot * NameEntry.MAX / 2
+        for (i in 0 until NameEntry.MAX) d.rect(c, x0 + i * slot + 3, 146f, x0 + (i + 1) * slot - 3, 149f, th.inner)
+        d.txt(c, ne.text.toString(), x0, 136f, fs, ne.color, true, 0, Colors.OUTLINE)
+        if (blink && ne.text.length < NameEntry.MAX)
+            d.txt(c, "_", x0 + ne.text.length * slot, 138f, fs, Colors.YELLOW, true)
+
+        // Letter grid
+        d.window(c, 140f, 190f, 700f, 640f, th)
+        val cw = 64f; val ch = 52f
+        val gx = 140f + (560f - NameEntry.COLS * cw) / 2; val gy = 222f
+        for ((k, letter) in NameEntry.CHARS.withIndex()) {
+            val r = k / NameEntry.COLS; val col = k % NameEntry.COLS
+            val l = gx + col * cw; val t = gy + r * ch
+            val on = ne.row == r && ne.col == col
+            if (on) {
+                d.rect(c, l + 4, t + 2, l + cw - 4, t + ch - 2, Colors.withAlpha(Colors.YELLOW, 40), 4f)
+                d.box(c, l + 4, t + 2, l + cw - 4, t + ch - 2, Colors.YELLOW)
+            }
+            d.txt(c, letter.toString(), l + cw / 2, t + ch / 2 + 12f, 24f, if (on) Colors.YELLOW else Colors.WHITE, true, 1)
+        }
+        val by = gy + ne.letterRows * ch + 18f
+        val bw = NameEntry.COLS * cw / NameEntry.BUTTONS.size
+        for ((i, b) in NameEntry.BUTTONS.withIndex()) {
+            val l = gx + i * bw + 4; val r = l + bw - 8
+            val on = ne.row == ne.buttonRow && ne.col == i
+            d.rect(c, l, by, r, by + 46, if (on) Colors.withAlpha(Colors.YELLOW, 40) else Colors.withAlpha(Colors.OUTLINE, 120), 6f)
+            d.box(c, l, by, r, by + 46, if (on) Colors.YELLOW else th.inner, if (on) 3f else 2f)
+            d.txt(c, b, (l + r) / 2, by + 31, 14f, if (on) Colors.YELLOW else Colors.WHITE, true, 1)
+        }
+
+        // Preview and controls
+        d.window(c, 720f, 190f, 1140f, 640f, th)
+        d.txt(c, "PREVIEW", 744f, 220f, 11f, Colors.DIM2, true)
+        d.rect(c, 742f, 248f, 766f, 272f, Colors.OUTLINE)
+        d.rect(c, 744f, 250f, 764f, 270f, ne.color)
+        val shown = ne.text.toString().trim().ifEmpty { ne.original }.uppercase()
+        var pf = 24f
+        while (pf > 12f && d.measure(shown, pf, true) > 340f) pf -= 2f
+        d.txt(c, shown, 780f, 260f + pf / 2, pf, ne.color, true, 0, Colors.OUTLINE, maxW = 340f)
+        d.line(c, 736f, 300f, 1124f, th.inner)
+        val help = listOf("OK" to "Type the letter", "BACK" to "Delete a letter", "DONE" to "Save the name",
+            "MENU" to "Use the TV keyboard", "" to "An empty name restores", "" to "the real name.")
+        for ((i, p) in help.withIndex()) {
+            val y = 340f + i * 40f
+            if (p.first.isNotEmpty()) d.txt(c, p.first, 744f, y, 12f, Colors.YELLOW, true)
+            d.txt(c, p.second, 850f, y + 2, 19f, if (p.first.isEmpty()) Colors.DIM1 else Colors.WHITE)
+        }
+        d.txt(c, "${ne.text.length} / ${NameEntry.MAX}", 1116f, 620f, 12f, Colors.DIM2, true, 2)
+
+        d.window(c, 36f, 664f, 1244f, 704f, th)
+        d.txt(c, "▲▼◂▸ Choose    OK Type    BACK Delete    MENU / SEARCH Keyboard    DONE Save",
+            640f, 691f, 17f, Colors.WHITE, false, 1, maxW = 1180f)
     }
 
     private fun drawToast(c: Canvas, s: String) {
