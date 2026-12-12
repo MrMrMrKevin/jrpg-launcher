@@ -3,7 +3,7 @@ package dev.kevin.jrpglauncher
 import android.content.pm.ApplicationInfo
 
 /** Pages of the home list, switched with Left/Right. */
-enum class Tab(val label: String) { FAV("★ FAV"), APPS("APPS"), RECENT("RECENT"), INPUTS("INPUTS"), SYSTEM("SYSTEM") }
+enum class Tab(val label: String) { FAV("★ FAV"), APPS("APPS"), INPUTS("INPUTS"), SYSTEM("SYSTEM") }
 
 /** Rows of the SYSTEM page (the old quick-settings items). */
 enum class SysItem(val label: String) {
@@ -22,7 +22,7 @@ enum class MenuAct { FAV, RENAME, MOVE, HIDE, CANCEL }
 /** One row of the home list. */
 sealed class Row(val name: String, val color: Int) {
     class App(val app: AppEntry, val fav: Boolean) : Row(app.label, app.color)
-    class Input(val input: TvIn, name: String) : Row(name, if (input.passthrough) Colors.BLUE else Colors.GREEN)
+    class Input(val input: TvIn, name: String) : Row(name, Colors.BLUE)
     class Sys(val item: SysItem) : Row(item.label, Colors.YELLOW)
 }
 

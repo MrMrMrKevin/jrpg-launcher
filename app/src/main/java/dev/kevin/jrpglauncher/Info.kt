@@ -26,8 +26,8 @@ data class Weather(val line: String, val sun: String)
 data class NowPlaying(val title: String, val artist: String, val app: String, val color: Int, val posMs: Long, val durMs: Long)
 /** kind: "Wi-Fi", "Ethernet" or "Network". online = has validated internet. bars 0..4 for Wi-Fi, else -1. */
 data class Net(val kind: String, val connected: Boolean, val online: Boolean, val bars: Int)
-/** passthrough = HDMI/composite port; false = the Live TV tuner. */
-data class TvIn(val id: String, val label: String, val passthrough: Boolean)
+/** An HDMI port (or the CEC device plugged into it). */
+data class TvIn(val id: String, val label: String)
 data class Quest(val start: Long, val allDay: Boolean, val title: String)
 
 /** Live info for the side windows. Every call is defensive: a missing permission just hides that piece. */
@@ -184,23 +184,42 @@ class Info(private val ctx: Context) {
         if (max <= 0) 0 else am.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / max
     } catch (e: Exception) { 0 }
 
-    // ---------------- TV inputs (HDMI ports and Live TV) ----------------
+    // ---------------- TV inputs (HDMI ports only) ----------------
     fun inputs(): List<TvIn> = try {
         val tim = ctx.getSystemService(Context.TV_INPUT_SERVICE) as TvInputManager
         val list = tim.tvInputList.filter { !it.isHidden(ctx) }
-        val all = list.filter { it.isPassthroughInput }
+        val all = list.filter { it.isPassthroughInput && it.type == android.media.tv.TvInputInfo.TYPE_HDMI }
         fun name(i: android.media.tv.TvInputInfo) = (i.loadCustomLabel(ctx) ?: i.loadLabel(ctx)).toString()
         val byId = all.associateBy { it.id }
         val parents = all.mapNotNull { it.parentId }.toSet()
         // An HDMI port with a CEC device shows as "HDMI 1 · PlayStation 5" instead of two entries.
-        val ports = all.filter { it.id !in parents }.map { i ->
+        all.filter { it.id !in parents }.map { i ->
             val p = i.parentId?.let { byId[it] }
-            TvIn(i.id, if (p != null) "${name(p)} · ${name(i)}" else name(i), true)
+            TvIn(i.id, if (p != null) "${name(p)} · ${name(i)}" else name(i))
         }
-        val tuners = list.filter { it.type == android.media.tv.TvInputInfo.TYPE_TUNER }
-            .map { TvIn(it.id, name(it).ifBlank { "Live TV" }, false) }
-        tuners + ports
     } catch (e: Exception) { emptyList() }
+
+    // ---------------- Play history (Android usage stats; access granted by install.ps1) ----------------
+    /** Total foreground time and last use for one app, counted however it was opened. */
+    data class Usage(val totalMs: Long, val lastUsed: Long)
+
+    @Volatile var usage: Map<String, Usage> = emptyMap()
+    @Volatile var usageAllowed = false
+
+    /** Reads the last year of usage. Safe to call off the main thread. */
+    fun fetchUsage() {
+        try {
+            val ops = ctx.getSystemService(android.app.AppOpsManager::class.java)
+            @Suppress("DEPRECATION")
+            usageAllowed = ops.checkOpNoThrow(android.app.AppOpsManager.OPSTR_GET_USAGE_STATS,
+                android.os.Process.myUid(), ctx.packageName) == android.app.AppOpsManager.MODE_ALLOWED
+            if (!usageAllowed) return
+            val usm = ctx.getSystemService(android.app.usage.UsageStatsManager::class.java)
+            val now = System.currentTimeMillis()
+            usage = usm.queryAndAggregateUsageStats(now - 365L * 24 * 3600_000L, now)
+                .mapValues { (_, s) -> Usage(s.totalTimeInForeground, s.lastTimeUsed) }
+        } catch (e: Exception) { usageAllowed = false }
+    }
 
     // ---------------- Now playing (needs notification-listener access, granted by install.ps1) ----------------
     fun nowPlaying(): NowPlaying? = try {

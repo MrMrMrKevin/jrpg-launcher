@@ -58,12 +58,6 @@ class LauncherView(ctx: Context, private val repo: AppRepo, private val info: In
             val f = fav.map { it.pkg }.toSet()
             fav.map { Row.App(it, true) } + repo.apps.filter { it.pkg !in f }.map { Row.App(it, false) }
         }
-        Tab.RECENT -> {
-            val f = repo.favorites().toSet()
-            repo.apps.filter { repo.lastOpened(it.pkg) > 0 }
-                .sortedByDescending { repo.lastOpened(it.pkg) }
-                .map { Row.App(it, it.pkg in f) }
-        }
         Tab.INPUTS -> inputs.map { Row.Input(it, repo.customName(it.id) ?: it.label) }
         Tab.SYSTEM -> SysItem.values().map { Row.Sys(it) }
     }
@@ -93,7 +87,7 @@ class LauncherView(ctx: Context, private val repo: AppRepo, private val info: In
     private val questDay = SimpleDateFormat("EEE", Locale.US)
     private val tips = listOf(
         "Hold OK on an app to favorite, rename, move or hide it.",
-        "◂▸ flips pages: FAV, APPS, RECENT, INPUTS, SYSTEM.",
+        "◂▸ flips pages: FAV, APPS, INPUTS, SYSTEM.",
         "Press BACK to jump to your ★ favorites.",
         "Change window colors on the SYSTEM page.",
         "Put photos in Pictures/Screensaver for a photo screensaver.",
@@ -210,7 +204,7 @@ class LauncherView(ctx: Context, private val repo: AppRepo, private val info: In
         else -> "◂▸ Page    ▲▼ Choose    OK Open    Hold OK Options    BACK ★ Favorites"
     }
 
-    /** ◂  ★ FAV  APPS  RECENT  INPUTS  SYSTEM  ▸ */
+    /** ◂  ★ FAV  APPS  INPUTS  SYSTEM  ▸ */
     private fun drawTabs(c: Canvas) {
         d.txt(c, "◂", 50f, 64f, 20f, Colors.DIM1)
         d.txt(c, "▸", 562f, 64f, 20f, Colors.DIM1, false, 2)
@@ -234,7 +228,6 @@ class LauncherView(ctx: Context, private val repo: AppRepo, private val info: In
     private fun emptyText(): String = when (tab) {
         Tab.FAV -> "No favorites yet. Hold OK on an app and pick ★ Favorite."
         Tab.APPS -> "No apps found"
-        Tab.RECENT -> "Nothing opened from here yet."
         Tab.INPUTS -> "No TV inputs found"
         Tab.SYSTEM -> ""
     }
@@ -360,21 +353,36 @@ class LauncherView(ctx: Context, private val repo: AppRepo, private val info: In
             is Row.App -> {
                 val a = row.app
                 if (row.fav) d.txt(c, "★ FAVORITE", R - 20, 204f, 11f, Colors.YELLOW, true, 2)
+                // Play time and last played come from Android's usage stats (any way the app was opened);
+                // "Opened N times" counts launches from this launcher.
                 val n = repo.opens(a.pkg)
-                val last = repo.lastOpened(a.pkg)
-                val opened = if (n == 0) "Not opened from here yet"
-                    else "Opened $n time${if (n == 1) "" else "s"} · Last opened ${ago(last)}"
-                lines = listOf("Class: ${className(a.category)}", opened)
+                val u = info.usage[a.pkg]
+                val last = maxOf(u?.lastUsed ?: 0L, repo.lastOpened(a.pkg))
+                val play = u?.totalMs ?: 0L
+                val cls = "Class: ${className(a.category)}" +
+                    if (n > 0) " · Opened $n time${if (n == 1) "" else "s"}" else ""
+                val history = when {
+                    play >= 60_000L && last > 0 -> "Played ${playTime(play)} · Last played ${ago(last)}"
+                    last > 0 -> "Last played ${ago(last)}"
+                    !info.usageAllowed -> "Play history needs usage access (install.ps1)"
+                    else -> "Not played yet"
+                }
+                lines = listOf(cls, history)
                 bottom = "▸ OK to open"
-                val max = repo.apps.maxOfOrNull { repo.opens(it.pkg) } ?: 0
-                if (n > 0 && n == max) badge = "♛ Most played"
+                if (info.usageAllowed) {
+                    val best = repo.apps.maxByOrNull { info.usage[it.pkg]?.totalMs ?: 0L }
+                    if (best?.pkg == a.pkg && play >= 60_000L) badge = "♛ Most played"
+                } else {
+                    val max = repo.apps.maxOfOrNull { repo.opens(it.pkg) } ?: 0
+                    if (n > 0 && n == max) badge = "♛ Most played"
+                }
                 d.txt(c, a.label + if (row.fav) " ★" else "", tx, 240f, 24f, a.color, maxW = tw)
             }
             is Row.Input -> {
                 val inp = row.input
                 d.txt(c, row.name, tx, 240f, 24f, row.color, maxW = tw)
                 lines = listOf(
-                    if (inp.passthrough) "Class: HDMI input" else "Class: Live TV",
+                    "Class: HDMI input",
                     if (row.name != inp.label) "Real name: ${inp.label}" else "Hold OK to rename",
                 )
                 bottom = "▸ OK to switch to this input"
@@ -566,6 +574,11 @@ class LauncherView(ctx: Context, private val repo: AppRepo, private val info: In
 
     // ---------------- utils ----------------
     private fun mmss(ms: Long): String { val s = ms / 1000; return "%d:%02d".format(s / 60, s % 60) }
+
+    private fun playTime(ms: Long): String {
+        val m = ms / 60000
+        return if (m < 60) "${m}m" else "${m / 60}h ${m % 60}m"
+    }
 
     private fun ago(t: Long): String {
         val m = (System.currentTimeMillis() - t) / 60000

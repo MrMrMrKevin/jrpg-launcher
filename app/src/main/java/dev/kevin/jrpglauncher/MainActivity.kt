@@ -108,6 +108,7 @@ class MainActivity : Activity() {
         repo.reload()
         view.inputs = info.inputs()
         view.clampSel()
+        Thread { info.fetchUsage(); h.post { view.invalidate() } }.start()
     }
 
     // Pressing Home while already home: just close any menu.
@@ -238,8 +239,7 @@ class MainActivity : Activity() {
 
     private fun switchInput(row: Row.Input) {
         val inp = row.input
-        val uri = if (inp.passthrough) TvContract.buildChannelUriForPassthroughInput(inp.id)
-            else TvContract.buildChannelsUriForInput(inp.id)
+        val uri = TvContract.buildChannelUriForPassthroughInput(inp.id)
         try {
             startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (e: Exception) { view.showToast("Couldn't switch to ${row.name}") }

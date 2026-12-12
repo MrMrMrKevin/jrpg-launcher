@@ -4,13 +4,14 @@ A Final Fantasy-style pixel home screen for Android TV / Google TV (built for a 
 
 ## What's new in v0.2
 - The wheel is now a big list: 6 rows at a time, a color square per app, ▲ / ▼ N MORE when there's more
-- Pages with ◂▸: ★ FAV, APPS (favorites pinned on top), RECENT, INPUTS (HDMI + Live TV), SYSTEM
+- Pages with ◂▸: ★ FAV, APPS (favorites pinned on top), INPUTS (HDMI ports), SYSTEM
 - SYSTEM page replaces the old quick-settings popup: window color, screensaver mode and preview,
   show hidden apps, sound / network / TV settings
 - BACK jumps to ★ FAV, first row
 - Hold OK on an app: ★ Favorite, Rename, Move, Hide. Hold OK on an input: Rename
 - JRPG name-entry screen (MENU or SEARCH opens the TV keyboard instead). Empty name = real name
-- Status window: thumbnail placeholder, class (Video/Music/Game/Other), times/last opened, ♛ Most played
+- Status window: thumbnail placeholder, class (Video/Music/Game/Other), play time and last played
+  (from Android usage stats, however the app was opened), ♛ Most played
 - Photo screensaver: shuffled slideshow from `/sdcard/Pictures/Screensaver` with fades and Ken Burns
   pan/zoom, small clock window; falls back to the starfield when there are no photos
 

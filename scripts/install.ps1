@@ -10,6 +10,9 @@ if ($LASTEXITCODE -ne 0) { Write-Host "Install failed. Is the TV connected? (adb
 Write-Host "Allowing 'now playing' (media session access) ..."
 adb shell cmd notification allow_listener "$pkg/$pkg.MediaListener"
 
+Write-Host "Allowing play history (usage access) ..."
+adb shell appops set $pkg GET_USAGE_STATS allow
+
 Write-Host "Allowing the photo screensaver to read /sdcard/Pictures/Screensaver ..."
 # Android 13+ uses READ_MEDIA_IMAGES, older uses READ_EXTERNAL_STORAGE; the one that doesn't apply just fails quietly.
 adb shell pm grant $pkg android.permission.READ_MEDIA_IMAGES 2>$null
