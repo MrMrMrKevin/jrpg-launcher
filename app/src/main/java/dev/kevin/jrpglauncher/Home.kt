@@ -26,11 +26,22 @@ sealed class Row(val name: String, val color: Int) {
     class Sys(val item: SysItem) : Row(item.label, Colors.YELLOW)
 }
 
-fun className(category: Int) = when (category) {
+private val VIDEO_HINTS = listOf("crunchyroll", "netflix", "youtube", "twitch", "peacock", "amazonvideo", "disney",
+    "hulu", "hbo", "max", "paramount", "plex", "jellyfin", "kodi", "appletv", "videos", "pluto", "tubi")
+private val MUSIC_HINTS = listOf("spotify", "music", "pandora", "tidal", "deezer", "soundcloud")
+
+/** From ApplicationInfo.category; many TV apps don't set it, so well-known packages are guessed. */
+fun className(category: Int, pkg: String = "") = when (category) {
     ApplicationInfo.CATEGORY_VIDEO -> "Video"
     ApplicationInfo.CATEGORY_AUDIO -> "Music"
     ApplicationInfo.CATEGORY_GAME -> "Game"
-    else -> "Other"
+    else -> pkg.lowercase().let { p ->
+        when {
+            MUSIC_HINTS.any { it in p } -> "Music"
+            VIDEO_HINTS.any { it in p } -> "Video"
+            else -> "Other"
+        }
+    }
 }
 
 /** State of the JRPG name-entry screen: a 7-column letter grid plus SPACE / DELETE / DONE. */

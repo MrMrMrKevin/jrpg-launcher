@@ -345,7 +345,10 @@ class LauncherView(ctx: Context, private val repo: AppRepo, private val info: In
         }
         // Thumbnail box (pixel placeholder for now) and three lines of text beside it.
         d.placeholder(c, L + 20, 216f, 100f, 60f, row.color)
-        val tx = L + 138; val tw = R - tx - 20
+        // 8-bit app icon under "★ FAVORITE" in the top-right corner.
+        val icon = (row as? Row.App)?.let { repo.pixelIcon(it.app.pkg) }
+        if (icon != null) d.pixelIcon(c, icon, R - 76f, 216f, 56f)
+        val tx = L + 138; val tw = R - tx - 20 - if (icon != null) 76f else 0f
         val lines: List<String>
         val bottom: String
         var badge: String? = null
@@ -359,7 +362,7 @@ class LauncherView(ctx: Context, private val repo: AppRepo, private val info: In
                 val u = info.usage[a.pkg]
                 val last = maxOf(u?.lastUsed ?: 0L, repo.lastOpened(a.pkg))
                 val play = u?.totalMs ?: 0L
-                val cls = "Class: ${className(a.category)}" +
+                val cls = "Class: ${className(a.category, a.pkg)}" +
                     if (n > 0) " · Opened $n time${if (n == 1) "" else "s"}" else ""
                 val history = when {
                     play >= 60_000L && last > 0 -> "Played ${playTime(play)} · Last played ${ago(last)}"
