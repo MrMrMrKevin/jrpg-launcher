@@ -24,9 +24,28 @@ class MediaListener : NotificationListenerService() {
     /** Saves the position of anything playing every 30 s, in case the app is closed without pausing. */
     private val snapshot = object : Runnable {
         override fun run() {
-            for (c in tracked.keys) if (c.playbackState?.state == PlaybackState.STATE_PLAYING) WatchLog.record(this@MediaListener, c)
+            for (c in tracked.keys) if (c.playbackState?.state == PlaybackState.STATE_PLAYING) {
+                WatchLog.record(this@MediaListener, c)
+                countListening(c)
+            }
             h.postDelayed(this, 30_000L)
         }
+    }
+
+    private val musicApp = HashMap<String, Boolean>()
+
+    /** Adds 30 s to the playing artist, for music apps only. */
+    private fun countListening(c: MediaController) {
+        val pkg = c.packageName ?: return
+        val music = musicApp.getOrPut(pkg) {
+            val cat = try { packageManager.getApplicationInfo(pkg, 0).category } catch (e: Exception) { -1 }
+            className(cat, pkg) == "Music"
+        }
+        if (!music) return
+        val md = c.metadata ?: return
+        val artist = (md.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: md.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST))
+            ?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        Listening.add(this, pkg, artist, 30_000L)
     }
 
     override fun onListenerConnected() {

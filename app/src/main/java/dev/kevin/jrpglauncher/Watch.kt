@@ -119,3 +119,36 @@ object WatchLog {
         } catch (e: Exception) { }
     }
 }
+
+/**
+ * Listening time per artist for music apps, counted by MediaListener in 30 s steps while music plays
+ * (music apps don't share their history, so it builds up from the day this was installed).
+ */
+object Listening {
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences("listen", Context.MODE_PRIVATE)
+
+    private fun load(ctx: Context, pkg: String): JSONObject = try {
+        JSONObject(prefs(ctx).getString(pkg, null) ?: "{}")
+    } catch (e: Exception) { JSONObject() }
+
+    fun add(ctx: Context, pkg: String, artist: String, ms: Long) {
+        val j = load(ctx, pkg)
+        if (!j.has("since")) j.put("since", System.currentTimeMillis())
+        val a = j.optJSONObject("artists") ?: JSONObject().also { j.put("artists", it) }
+        a.put(artist, a.optLong(artist) + ms)
+        // Keep the file small: drop the quietest artists past 300.
+        if (a.length() > 300) {
+            val keep = a.keys().asSequence().map { it to a.optLong(it) }.sortedByDescending { it.second }.take(250).toList()
+            val b = JSONObject(); keep.forEach { (k, v) -> b.put(k, v) }; j.put("artists", b)
+        }
+        prefs(ctx).edit().putString(pkg, j.toString()).apply()
+    }
+
+    /** Top artists by listening time, most first. */
+    fun top(ctx: Context, pkg: String, n: Int): List<Pair<String, Long>> {
+        val a = load(ctx, pkg).optJSONObject("artists") ?: return emptyList()
+        return a.keys().asSequence().map { it to a.optLong(it) }.sortedByDescending { it.second }.take(n).toList()
+    }
+
+    fun since(ctx: Context, pkg: String): Long = load(ctx, pkg).optLong("since")
+}

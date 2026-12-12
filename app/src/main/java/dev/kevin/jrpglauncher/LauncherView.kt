@@ -382,7 +382,7 @@ class LauncherView(ctx: Context, private val repo: AppRepo, private val info: In
                 badge?.let { d.txt(c, it.uppercase(), hx, 204f, 11f, Colors.YELLOW, true, 2) }
                 badge = null
                 // Music is already shown in the clock window's now-playing line.
-                if (className(a.category, a.pkg) != "Music") drawContinue(c, L, R, th, a)
+                if (className(a.category, a.pkg) != "Music") drawContinue(c, L, R, th, a) else drawTopArtists(c, L, R, a)
             }
             is Row.Input -> {
                 val inp = row.input
@@ -419,6 +419,29 @@ class LauncherView(ctx: Context, private val repo: AppRepo, private val info: In
         d.txt(c, lines[1], tx, 286f, 15f, Colors.DIM1, maxW = tw)
         d.line(c, L + 16, 298f, R - 16, th.inner)
         bottom?.let { d.txt(c, it, L + 20, 320f, 15f, Colors.YELLOW, maxW = R - L - 220) }
+    }
+
+    private val sinceFmt = SimpleDateFormat("MMM d", Locale.US)
+
+    /** Music apps: top 2 artists by listening time, each with a bar like Wi-Fi / Audio. */
+    private fun drawTopArtists(c: Canvas, L: Float, R: Float, a: AppEntry) {
+        d.txt(c, "TOP ARTISTS", L + 20, 322f, 11f, Colors.DIM2, true)
+        val top = Listening.top(context, a.pkg, 2)
+        if (top.isEmpty()) {
+            d.txt(c, "Listening time is counted while music plays.", L + 20, 350f, 16f, Colors.DIM2, maxW = R - L - 40)
+            d.txt(c, "Your top artists show up here.", L + 20, 376f, 16f, Colors.DIM2, maxW = R - L - 40)
+            return
+        }
+        val since = Listening.since(context, a.pkg)
+        if (since > 0) d.txt(c, "since ${sinceFmt.format(Date(since))}", R - 20, 324f, 15f, Colors.DIM2, false, 2)
+        val max = top.first().second.toFloat()
+        for ((i, p) in top.withIndex()) {
+            val y = 350f + i * 26f
+            d.txt(c, "${i + 1}", L + 20, y, 13f, Colors.YELLOW, true)
+            d.txt(c, p.first, L + 44, y, 17f, if (i == 0) Colors.WHITE else Colors.DIM1, maxW = 230f)
+            d.bar(c, L + 290, y - 12f, R - 150, p.second / max, if (i == 0) a.color else Colors.DIM2)
+            d.txt(c, playTime(p.second), R - 20, y, 16f, Colors.WHITE, false, 2)
+        }
     }
 
     /** Last episode / video the app played, with an HP-style bar for where it was left off. */
