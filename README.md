@@ -12,6 +12,9 @@ A Final Fantasy-style pixel home screen for Android TV / Google TV (built for a 
 - JRPG name-entry screen (MENU or SEARCH opens the TV keyboard instead). Empty name = real name
 - Status window: thumbnail placeholder, class (Video/Music/Game/Other), play time and last played
   (from Android usage stats, however the app was opened), ♛ Most played
+- CONTINUE: last episode / video / song each app played (show, season, episode, title) and a
+  "Left off" HP bar. Recorded from media sessions while you watch; apps that don't publish a title
+  (e.g. Twitch right now) can't show anything
 - Photo screensaver: shuffled slideshow from `/sdcard/Pictures/Screensaver` with fades and Ken Burns
   pan/zoom, small clock window; falls back to the starfield when there are no photos
 

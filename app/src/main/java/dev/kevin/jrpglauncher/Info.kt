@@ -225,6 +225,7 @@ class Info(private val ctx: Context) {
     fun nowPlaying(): NowPlaying? = try {
         val msm = ctx.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
         val sessions = msm.getActiveSessions(ComponentName(ctx, MediaListener::class.java))
+        sessions.forEach { WatchLog.record(ctx, it) }
         val c = sessions.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
         if (c == null) null else {
             val md = c.metadata

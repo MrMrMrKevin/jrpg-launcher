@@ -325,7 +325,7 @@ class LauncherView(ctx: Context, private val repo: AppRepo, private val info: In
         }
     }
 
-    // ---------------- Status window (y 180..330) ----------------
+    // ---------------- Status window (y 180..392) ----------------
     private var photoCount = 0
     private var photoCountAt = 0L
 
@@ -337,7 +337,7 @@ class LauncherView(ctx: Context, private val repo: AppRepo, private val info: In
 
     private fun drawStatus(c: Canvas, L: Float, R: Float, th: Colors.WinTheme, row: Row?) {
         val border = row?.color ?: Colors.BORDER
-        if (!win(c, L, 180f, R, 330f, th, introP(3), border)) return
+        if (!win(c, L, 180f, R, 392f, th, introP(3), border)) return
         d.txt(c, "STATUS", L + 20, 204f, 11f, Colors.DIM2, true)
         if (row == null) {
             d.txt(c, emptyText().ifEmpty { "—" }, L + 20, 250f, 16f, Colors.DIM1, maxW = R - L - 40)
@@ -350,12 +350,11 @@ class LauncherView(ctx: Context, private val repo: AppRepo, private val info: In
         if (icon != null) d.pixelIcon(c, icon, R - 76f, 216f, 56f)
         val tx = L + 138; val tw = R - tx - 20 - if (icon != null) 76f else 0f
         val lines: List<String>
-        val bottom: String
+        var bottom: String? = null
         var badge: String? = null
         when (row) {
             is Row.App -> {
                 val a = row.app
-                if (row.fav) d.txt(c, "★ FAVORITE", R - 20, 204f, 11f, Colors.YELLOW, true, 2)
                 // Play time and last played come from Android's usage stats (any way the app was opened);
                 // "Opened N times" counts launches from this launcher.
                 val n = repo.opens(a.pkg)
@@ -371,7 +370,6 @@ class LauncherView(ctx: Context, private val repo: AppRepo, private val info: In
                     else -> "Not played yet"
                 }
                 lines = listOf(cls, history)
-                bottom = "▸ OK to open"
                 if (info.usageAllowed) {
                     val best = repo.apps.maxByOrNull { info.usage[it.pkg]?.totalMs ?: 0L }
                     if (best?.pkg == a.pkg && play >= 60_000L) badge = "♛ Most played"
@@ -380,6 +378,12 @@ class LauncherView(ctx: Context, private val repo: AppRepo, private val info: In
                     if (n > 0 && n == max) badge = "♛ Most played"
                 }
                 d.txt(c, a.label + if (row.fav) " ★" else "", tx, 240f, 24f, a.color, maxW = tw)
+                // Header badges: ♛ MOST PLAYED  ★ FAVORITE
+                var hx = R - 20
+                if (row.fav) hx -= d.txt(c, "★ FAVORITE", hx, 204f, 11f, Colors.YELLOW, true, 2) + 24f
+                badge?.let { d.txt(c, it.uppercase(), hx, 204f, 11f, Colors.YELLOW, true, 2) }
+                badge = null
+                drawContinue(c, L, R, th, a)
             }
             is Row.Input -> {
                 val inp = row.input
@@ -415,49 +419,75 @@ class LauncherView(ctx: Context, private val repo: AppRepo, private val info: In
         d.txt(c, lines[0], tx, 264f, 15f, Colors.DIM1, maxW = tw)
         d.txt(c, lines[1], tx, 286f, 15f, Colors.DIM1, maxW = tw)
         d.line(c, L + 16, 298f, R - 16, th.inner)
-        d.txt(c, bottom, L + 20, 320f, 15f, Colors.YELLOW, maxW = R - L - 220)
-        badge?.let { d.txt(c, it, R - 20, 320f, 15f, Colors.YELLOW, false, 2) }
+        bottom?.let { d.txt(c, it, L + 20, 320f, 15f, Colors.YELLOW, maxW = R - L - 220) }
+    }
+
+    /** Last episode / video the app played, with an HP-style bar for where it was left off. */
+    private fun drawContinue(c: Canvas, L: Float, R: Float, th: Colors.WinTheme, a: AppEntry) {
+        val w = WatchLog.get(context, a.pkg)
+        d.txt(c, "CONTINUE", L + 20, 322f, 11f, Colors.DIM2, true)
+        if (w == null) {
+            d.txt(c, "Nothing saved yet. Play something in ${a.label} and it shows up here.",
+                L + 20, 348f, 16f, Colors.DIM2, maxW = R - L - 40)
+            d.txt(c, "Left off", L + 20, 376f, 16f, Colors.DIM3)
+            d.bar(c, L + 120, 364f, R - 150, 0f, Colors.DIM3, Colors.DIM3)
+            d.txt(c, "--:--", R - 20, 376f, 16f, Colors.DIM3, false, 2)
+            return
+        }
+        d.txt(c, ago(w.at), R - 20, 324f, 15f, Colors.DIM2, false, 2)
+        if (w.series.isNotEmpty()) d.txt(c, w.series, L + 130, 324f, 16f, Colors.DIM1, maxW = R - L - 260)
+        val ep = listOfNotNull(w.season?.let { "Season $it" }, w.episode?.let { "Episode $it" }).joinToString(" · ")
+        var x = L + 20
+        if (ep.isNotEmpty()) x += d.txt(c, ep, x, 350f, 17f, Colors.YELLOW) + 14f
+        d.txt(c, w.title, x, 350f, 18f, Colors.WHITE, maxW = R - 20 - x)
+        // HP bar: green while lots is left, amber past 75%, red near the end.
+        val frac = if (w.durMs > 0) w.posMs.toFloat() / w.durMs else 0f
+        val col = when { frac >= 0.9f -> Colors.RED; frac >= 0.75f -> Colors.AMBER; else -> Colors.GREEN }
+        d.txt(c, "Left off", L + 20, 376f, 16f, Colors.WHITE)
+        d.bar(c, L + 120, 364f, R - 150, frac, col)
+        d.txt(c, if (w.durMs > 0) "${hms(w.posMs)} / ${hms(w.durMs)}" else hms(w.posMs),
+            R - 20, 376f, 16f, Colors.WHITE, false, 2, maxW = 124f)
     }
 
     private fun drawSystem(c: Canvas, L: Float, R: Float, th: Colors.WinTheme) {
-        if (!win(c, L, 344f, R, 446f, th, introP(4))) return
-        d.txt(c, "SYSTEM", L + 20, 368f, 11f, Colors.DIM2, true)
+        if (!win(c, L, 406f, R, 496f, th, introP(4))) return
+        d.txt(c, "SYSTEM", L + 20, 428f, 11f, Colors.DIM2, true)
 
         // Network: full bar when online, empty when there's no internet.
         val n = net
-        d.txt(c, n.kind, L + 20, 398f, 16f, Colors.WHITE)
+        d.txt(c, n.kind, L + 20, 456f, 16f, Colors.WHITE)
         val (netText, netColor) = when {
             !n.connected -> "Offline" to Colors.RED
             !n.online -> "No internet" to Colors.RED
             n.kind == "Wi-Fi" -> when (n.bars) { 4 -> "Strong"; 3 -> "Good"; 2 -> "Fair"; else -> "Weak" } to Colors.GREEN
             else -> "Connected" to Colors.GREEN
         }
-        d.bar(c, L + 120, 386f, R - 150, if (n.online) 1f else 0f, netColor)
-        d.txt(c, netText, R - 20, 398f, 16f, if (n.online) Colors.WHITE else Colors.RED, false, 2)
+        d.bar(c, L + 120, 444f, R - 150, if (n.online) 1f else 0f, netColor)
+        d.txt(c, netText, R - 20, 456f, 16f, if (n.online) Colors.WHITE else Colors.RED, false, 2)
 
         // Audio: live media volume.
-        d.txt(c, "Audio", L + 20, 430f, 16f, Colors.WHITE)
-        d.bar(c, L + 120, 418f, R - 150, info.volumePercent() / 100f, Colors.BLUE)
-        d.txt(c, audio, R - 20, 430f, 16f, Colors.WHITE, false, 2, maxW = 130f)
+        d.txt(c, "Audio", L + 20, 484f, 16f, Colors.WHITE)
+        d.bar(c, L + 120, 472f, R - 150, info.volumePercent() / 100f, Colors.BLUE)
+        d.txt(c, audio, R - 20, 484f, 16f, Colors.WHITE, false, 2, maxW = 130f)
     }
 
     private fun drawQuest(c: Canvas, L: Float, R: Float, th: Colors.WinTheme) {
-        if (!win(c, L, 460f, R, 648f, th, introP(5))) return
-        d.txt(c, "QUEST LOG", L + 20, 484f, 11f, Colors.DIM2, true)
+        if (!win(c, L, 510f, R, 648f, th, introP(5))) return
+        d.txt(c, "QUEST LOG", L + 20, 534f, 11f, Colors.DIM2, true)
         val qs = info.quests
         if (qs.isNullOrEmpty()) {
-            d.txt(c, "▸ ${info.questStatus.ifEmpty { "Loading calendar…" }}", L + 20, 514f, 16f, Colors.DIM1, maxW = R - L - 40)
+            d.txt(c, "▸ ${info.questStatus.ifEmpty { "Loading calendar…" }}", L + 20, 562f, 16f, Colors.DIM1, maxW = R - L - 40)
         } else {
-            for ((i, q) in qs.withIndex()) {
-                val y = 514f + i * 24f
+            for ((i, q) in qs.take(2).withIndex()) {
+                val y = 562f + i * 24f
                 d.txt(c, whenLabel(q), L + 20, y, 15f, Colors.YELLOW)
                 d.txt(c, q.title, L + 150, y, 16f, Colors.WHITE, maxW = R - L - 170)
             }
         }
         val tip = tips[((System.currentTimeMillis() / 60000) % tips.size).toInt()]
-        d.line(c, L + 16, 590f, R - 16, th.inner)
-        d.txt(c, "TIP", L + 20, 620f, 10f, Colors.YELLOW, true)
-        d.txt(c, tip, L + 64, 622f, 16f, Colors.WHITE, maxW = R - L - 84)
+        d.line(c, L + 16, 602f, R - 16, th.inner)
+        d.txt(c, "TIP", L + 20, 630f, 10f, Colors.YELLOW, true)
+        d.txt(c, tip, L + 64, 632f, 16f, Colors.WHITE, maxW = R - L - 84)
     }
 
     private fun whenLabel(q: Quest): String {
@@ -577,6 +607,11 @@ class LauncherView(ctx: Context, private val repo: AppRepo, private val info: In
 
     // ---------------- utils ----------------
     private fun mmss(ms: Long): String { val s = ms / 1000; return "%d:%02d".format(s / 60, s % 60) }
+
+    private fun hms(ms: Long): String {
+        val s = ms / 1000
+        return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
+    }
 
     private fun playTime(ms: Long): String {
         val m = ms / 60000
