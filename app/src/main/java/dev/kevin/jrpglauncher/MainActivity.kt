@@ -111,11 +111,16 @@ class MainActivity : Activity() {
         Thread { info.fetchUsage(); h.post { view.invalidate() } }.start()
     }
 
-    // Pressing Home while already home: just close any menu.
+    // Home button (from an app or while already home): close any menu and jump to ★ FAV, first row.
+    // configure.ps1's settings intents arrive here too, but without the HOME category, so they don't move you.
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         applyConfig(intent)
-        if (view.mode != Mode.BOOT) view.mode = Mode.HOME
+        if (view.mode != Mode.BOOT) {
+            if (view.mode == Mode.MOVE) repo.saveOrder()
+            view.mode = Mode.HOME
+            if (intent?.hasCategory(Intent.CATEGORY_HOME) == true) view.goTo(Tab.FAV, 0)
+        }
         view.invalidate()
     }
 
