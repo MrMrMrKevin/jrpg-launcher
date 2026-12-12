@@ -323,7 +323,7 @@ class LauncherView(ctx: Context, private val repo: AppRepo, private val info: In
         }
     }
 
-    // ---------------- Status window (y 180..392) ----------------
+    // ---------------- Status window (y 180..330) ----------------
     private var photoCount = 0
     private var photoCountAt = 0L
 
@@ -335,60 +335,46 @@ class LauncherView(ctx: Context, private val repo: AppRepo, private val info: In
 
     private fun drawStatus(c: Canvas, L: Float, R: Float, th: Colors.WinTheme, row: Row?) {
         val border = row?.color ?: Colors.BORDER
-        if (!win(c, L, 180f, R, 392f, th, introP(3), border)) return
+        if (!win(c, L, 180f, R, 330f, th, introP(3), border)) return
         d.txt(c, "STATUS", L + 20, 204f, 11f, Colors.DIM2, true)
         if (row == null) {
             d.txt(c, emptyText().ifEmpty { "—" }, L + 20, 250f, 16f, Colors.DIM1, maxW = R - L - 40)
             return
         }
-        // Thumbnail box (pixel placeholder for now) and three lines of text beside it.
+        // Thumbnail box (pixel placeholder for now) and two lines of text beside it.
         d.placeholder(c, L + 20, 216f, 100f, 60f, row.color)
         // 8-bit app icon under "★ FAVORITE" in the top-right corner.
         val icon = (row as? Row.App)?.let { repo.pixelIcon(it.app.pkg) }
         if (icon != null) d.pixelIcon(c, icon, R - 76f, 216f, 56f)
         val tx = L + 138; val tw = R - tx - 20 - if (icon != null) 76f else 0f
-        val lines: List<String>
+        var lines: List<String>? = null
         var bottom: String? = null
-        var badge: String? = null
+        var bottomColor = Colors.YELLOW
         when (row) {
             is Row.App -> {
                 val a = row.app
-                // Play time and last played come from Android's usage stats (any way the app was opened);
-                // "Opened N times" counts launches from this launcher.
-                val n = repo.opens(a.pkg)
-                val u = info.usage[a.pkg]
-                val last = maxOf(u?.lastUsed ?: 0L, repo.lastOpened(a.pkg))
-                val play = u?.totalMs ?: 0L
-                val cls = "Class: ${className(a.category, a.pkg)}" +
-                    if (n > 0) " · Opened $n time${if (n == 1) "" else "s"}" else ""
-                val history = when {
-                    play >= 60_000L && last > 0 -> "Played ${playTime(play)} · Last played ${ago(last)}"
-                    last > 0 -> "Last played ${ago(last)}"
-                    !info.usageAllowed -> "Play history needs usage access (install.ps1)"
-                    else -> "Not played yet"
-                }
-                lines = listOf(cls, history)
-                if (info.usageAllowed) {
-                    val best = repo.apps.maxByOrNull { info.usage[it.pkg]?.totalMs ?: 0L }
-                    if (best?.pkg == a.pkg && play >= 60_000L) badge = "♛ Most played"
-                } else {
-                    val max = repo.apps.maxOfOrNull { repo.opens(it.pkg) } ?: 0
-                    if (n > 0 && n == max) badge = "♛ Most played"
-                }
                 d.txt(c, a.label + if (row.fav) " ★" else "", tx, 240f, 24f, a.color, maxW = tw)
-                // Header badges: ♛ MOST PLAYED  ★ FAVORITE
+                // Header badges: ♛ MOST PLAYED  ★ FAVORITE (most played = most time, from usage stats)
                 var hx = R - 20
                 if (row.fav) hx -= d.txt(c, "★ FAVORITE", hx, 204f, 11f, Colors.YELLOW, true, 2) + 24f
-                badge?.let { d.txt(c, it.uppercase(), hx, 204f, 11f, Colors.YELLOW, true, 2) }
-                badge = null
-                // Music is already shown in the clock window's now-playing line.
-                if (className(a.category, a.pkg) != "Music") drawContinue(c, L, R, th, a) else drawTopArtists(c, L, R, a)
+                val play = info.usage[a.pkg]?.totalMs ?: 0L
+                val best = repo.apps.maxByOrNull { info.usage[it.pkg]?.totalMs ?: 0L }
+                if (best?.pkg == a.pkg && play >= 60_000L) d.txt(c, "♛ MOST PLAYED", hx, 204f, 11f, Colors.YELLOW, true, 2)
+                // Recently played beside the thumbnail (music: top artists; the song is in the clock window).
+                val music = className(a.category, a.pkg) == "Music"
+                if (music) drawArtists(c, tx, tx + tw, a) else drawContinue(c, tx, tx + tw, a)
+                val last = maxOf(info.usage[a.pkg]?.lastUsed ?: 0L, repo.lastOpened(a.pkg))
+                bottom = if (last > 0) "Last played ${ago(last)}" else "Not played yet"
+                bottomColor = Colors.DIM1
+                if (music) Listening.since(context, a.pkg).takeIf { it > 0 }?.let {
+                    d.txt(c, "Counting since ${sinceFmt.format(Date(it))}", R - 20, 320f, 15f, Colors.DIM2, false, 2)
+                }
             }
             is Row.Input -> {
                 val inp = row.input
                 d.txt(c, row.name, tx, 240f, 24f, row.color, maxW = tw)
                 lines = listOf(
-                    "Class: HDMI input",
+                    "HDMI input",
                     if (row.name != inp.label) "Real name: ${inp.label}" else "Hold OK to rename",
                 )
                 bottom = "▸ OK to switch to this input"
@@ -415,101 +401,98 @@ class LauncherView(ctx: Context, private val repo: AppRepo, private val info: In
                 }
             }
         }
-        d.txt(c, lines[0], tx, 264f, 15f, Colors.DIM1, maxW = tw)
-        d.txt(c, lines[1], tx, 286f, 15f, Colors.DIM1, maxW = tw)
+        lines?.let {
+            d.txt(c, it[0], tx, 264f, 15f, Colors.DIM1, maxW = tw)
+            d.txt(c, it[1], tx, 286f, 15f, Colors.DIM1, maxW = tw)
+        }
         d.line(c, L + 16, 298f, R - 16, th.inner)
-        bottom?.let { d.txt(c, it, L + 20, 320f, 15f, Colors.YELLOW, maxW = R - L - 220) }
+        bottom?.let { d.txt(c, it, L + 20, 320f, 15f, bottomColor, maxW = R - L - 260) }
     }
 
     private val sinceFmt = SimpleDateFormat("MMM d", Locale.US)
 
     /** Music apps: top 2 artists by listening time, each with a bar like Wi-Fi / Audio. */
-    private fun drawTopArtists(c: Canvas, L: Float, R: Float, a: AppEntry) {
-        d.txt(c, "TOP ARTISTS", L + 20, 322f, 11f, Colors.DIM2, true)
+    private fun drawArtists(c: Canvas, x0: Float, x1: Float, a: AppEntry) {
         val top = Listening.top(context, a.pkg, 2)
         if (top.isEmpty()) {
-            d.txt(c, "Listening time is counted while music plays.", L + 20, 350f, 16f, Colors.DIM2, maxW = R - L - 40)
-            d.txt(c, "Your top artists show up here.", L + 20, 376f, 16f, Colors.DIM2, maxW = R - L - 40)
+            d.txt(c, "Your top artists show up here", x0, 264f, 15f, Colors.DIM2, maxW = x1 - x0)
+            d.txt(c, "once some music has played.", x0, 286f, 15f, Colors.DIM2, maxW = x1 - x0)
             return
         }
-        val since = Listening.since(context, a.pkg)
-        if (since > 0) d.txt(c, "since ${sinceFmt.format(Date(since))}", R - 20, 324f, 15f, Colors.DIM2, false, 2)
         val max = top.first().second.toFloat()
         for ((i, p) in top.withIndex()) {
-            val y = 350f + i * 26f
-            d.txt(c, "${i + 1}", L + 20, y, 13f, Colors.YELLOW, true)
-            d.txt(c, p.first, L + 44, y, 17f, if (i == 0) Colors.WHITE else Colors.DIM1, maxW = 230f)
-            d.bar(c, L + 290, y - 12f, R - 150, p.second / max, if (i == 0) a.color else Colors.DIM2)
-            d.txt(c, playTime(p.second), R - 20, y, 16f, Colors.WHITE, false, 2)
+            val y = 264f + i * 22f
+            d.txt(c, "${i + 1}", x0, y, 11f, Colors.YELLOW, true)
+            d.txt(c, p.first, x0 + 20, y, 15f, if (i == 0) Colors.WHITE else Colors.DIM1, maxW = 150f)
+            d.bar(c, x0 + 180, y - 11f, x1 - 66, p.second / max, if (i == 0) a.color else Colors.DIM2)
+            d.txt(c, playTime(p.second), x1, y, 15f, Colors.WHITE, false, 2)
         }
     }
 
     /** Last episode / video the app played, with an HP-style bar for where it was left off. */
-    private fun drawContinue(c: Canvas, L: Float, R: Float, th: Colors.WinTheme, a: AppEntry) {
+    private fun drawContinue(c: Canvas, x0: Float, x1: Float, a: AppEntry) {
         val w = WatchLog.get(context, a.pkg)
-        d.txt(c, "CONTINUE", L + 20, 322f, 11f, Colors.DIM2, true)
         if (w == null) {
-            d.txt(c, "Nothing saved yet. Play something in ${a.label} and it shows up here.",
-                L + 20, 348f, 16f, Colors.DIM2, maxW = R - L - 40)
-            d.txt(c, "Left off", L + 20, 376f, 16f, Colors.DIM3)
-            d.bar(c, L + 120, 364f, R - 150, 0f, Colors.DIM3, Colors.DIM3)
-            d.txt(c, "--:--", R - 20, 376f, 16f, Colors.DIM3, false, 2)
+            d.txt(c, "Nothing saved yet. Play something!", x0, 264f, 15f, Colors.DIM2, maxW = x1 - x0)
+            d.txt(c, "Left off", x0, 286f, 15f, Colors.DIM3)
+            d.bar(c, x0 + 76, 275f, x1 - 112, 0f, Colors.DIM3, Colors.DIM3)
+            d.txt(c, "--:--", x1, 286f, 15f, Colors.DIM3, false, 2)
             return
         }
-        d.txt(c, ago(w.at), R - 20, 324f, 15f, Colors.DIM2, false, 2)
-        if (w.series.isNotEmpty()) d.txt(c, w.series, L + 130, 324f, 16f, Colors.DIM1, maxW = R - L - 260)
-        val ep = listOfNotNull(w.season?.let { "Season $it" }, w.episode?.let { "Episode $it" }).joinToString(" · ")
-        var x = L + 20
-        if (ep.isNotEmpty()) x += d.txt(c, ep, x, 350f, 17f, Colors.YELLOW) + 14f
-        d.txt(c, w.title, x, 350f, 18f, Colors.WHITE, maxW = R - 20 - x)
+        // Series · S1 E5 · Episode title (each part only if the app shares it)
+        var x = x0
+        if (w.series.isNotEmpty()) x += d.txt(c, "${w.series} · ", x, 264f, 16f, Colors.DIM1, maxW = (x1 - x0) * 0.45f)
+        val ep = listOfNotNull(w.season?.let { "S$it" }, w.episode?.let { "E$it" }).joinToString(" ")
+        if (ep.isNotEmpty()) x += d.txt(c, ep, x, 264f, 16f, Colors.YELLOW) + 8f
+        d.txt(c, w.title, x, 264f, 16f, Colors.WHITE, maxW = x1 - x)
         // HP bar: green while lots is left, amber past 75%, red near the end.
         val frac = if (w.durMs > 0) w.posMs.toFloat() / w.durMs else 0f
         val col = when { frac >= 0.9f -> Colors.RED; frac >= 0.75f -> Colors.AMBER; else -> Colors.GREEN }
-        d.txt(c, "Left off", L + 20, 376f, 16f, Colors.WHITE)
-        d.bar(c, L + 120, 364f, R - 150, frac, col)
+        d.txt(c, "Left off", x0, 286f, 15f, Colors.WHITE)
+        d.bar(c, x0 + 76, 275f, x1 - 112, frac, col)
         d.txt(c, if (w.durMs > 0) "${hms(w.posMs)} / ${hms(w.durMs)}" else hms(w.posMs),
-            R - 20, 376f, 16f, Colors.WHITE, false, 2, maxW = 124f)
+            x1, 286f, 15f, Colors.WHITE, false, 2, maxW = 106f)
     }
 
     private fun drawSystem(c: Canvas, L: Float, R: Float, th: Colors.WinTheme) {
-        if (!win(c, L, 406f, R, 496f, th, introP(4))) return
-        d.txt(c, "SYSTEM", L + 20, 428f, 11f, Colors.DIM2, true)
+        if (!win(c, L, 344f, R, 446f, th, introP(4))) return
+        d.txt(c, "SYSTEM", L + 20, 368f, 11f, Colors.DIM2, true)
 
         // Network: full bar when online, empty when there's no internet.
         val n = net
-        d.txt(c, n.kind, L + 20, 456f, 16f, Colors.WHITE)
+        d.txt(c, n.kind, L + 20, 398f, 16f, Colors.WHITE)
         val (netText, netColor) = when {
             !n.connected -> "Offline" to Colors.RED
             !n.online -> "No internet" to Colors.RED
             n.kind == "Wi-Fi" -> when (n.bars) { 4 -> "Strong"; 3 -> "Good"; 2 -> "Fair"; else -> "Weak" } to Colors.GREEN
             else -> "Connected" to Colors.GREEN
         }
-        d.bar(c, L + 120, 444f, R - 150, if (n.online) 1f else 0f, netColor)
-        d.txt(c, netText, R - 20, 456f, 16f, if (n.online) Colors.WHITE else Colors.RED, false, 2)
+        d.bar(c, L + 120, 386f, R - 150, if (n.online) 1f else 0f, netColor)
+        d.txt(c, netText, R - 20, 398f, 16f, if (n.online) Colors.WHITE else Colors.RED, false, 2)
 
         // Audio: live media volume.
-        d.txt(c, "Audio", L + 20, 484f, 16f, Colors.WHITE)
-        d.bar(c, L + 120, 472f, R - 150, info.volumePercent() / 100f, Colors.BLUE)
-        d.txt(c, audio, R - 20, 484f, 16f, Colors.WHITE, false, 2, maxW = 130f)
+        d.txt(c, "Audio", L + 20, 430f, 16f, Colors.WHITE)
+        d.bar(c, L + 120, 418f, R - 150, info.volumePercent() / 100f, Colors.BLUE)
+        d.txt(c, audio, R - 20, 430f, 16f, Colors.WHITE, false, 2, maxW = 130f)
     }
 
     private fun drawQuest(c: Canvas, L: Float, R: Float, th: Colors.WinTheme) {
-        if (!win(c, L, 510f, R, 648f, th, introP(5))) return
-        d.txt(c, "QUEST LOG", L + 20, 534f, 11f, Colors.DIM2, true)
+        if (!win(c, L, 460f, R, 648f, th, introP(5))) return
+        d.txt(c, "QUEST LOG", L + 20, 484f, 11f, Colors.DIM2, true)
         val qs = info.quests
         if (qs.isNullOrEmpty()) {
-            d.txt(c, "▸ ${info.questStatus.ifEmpty { "Loading calendar…" }}", L + 20, 562f, 16f, Colors.DIM1, maxW = R - L - 40)
+            d.txt(c, "▸ ${info.questStatus.ifEmpty { "Loading calendar…" }}", L + 20, 514f, 16f, Colors.DIM1, maxW = R - L - 40)
         } else {
-            for ((i, q) in qs.take(2).withIndex()) {
-                val y = 562f + i * 24f
+            for ((i, q) in qs.withIndex()) {
+                val y = 514f + i * 24f
                 d.txt(c, whenLabel(q), L + 20, y, 15f, Colors.YELLOW)
                 d.txt(c, q.title, L + 150, y, 16f, Colors.WHITE, maxW = R - L - 170)
             }
         }
         val tip = tips[((System.currentTimeMillis() / 60000) % tips.size).toInt()]
-        d.line(c, L + 16, 602f, R - 16, th.inner)
-        d.txt(c, "TIP", L + 20, 630f, 10f, Colors.YELLOW, true)
-        d.txt(c, tip, L + 64, 632f, 16f, Colors.WHITE, maxW = R - L - 84)
+        d.line(c, L + 16, 590f, R - 16, th.inner)
+        d.txt(c, "TIP", L + 20, 620f, 10f, Colors.YELLOW, true)
+        d.txt(c, tip, L + 64, 622f, 16f, Colors.WHITE, maxW = R - L - 84)
     }
 
     private fun whenLabel(q: Quest): String {
