@@ -2,6 +2,16 @@
 
 A Final Fantasy-style pixel home screen for Android TV / Google TV (built for a Sony Bravia 8).
 
+## What's new in v0.3
+- "Last played" in the status window for each app, remembered from media sessions in the background
+  (Google TV's Continue Watching isn't readable by other apps): title, subtitle or your own series
+  name, S1 · E3 when the title has it, a "Left off" bar (or "Paused at" for live streams), "N min ago"
+- Saved artwork, drawn pixelated, as the status thumbnail and beside the now-playing title
+- Now-playing bar uses the app's accent color when it sends one
+- Hold OK on a video app > Set series name (for apps like Crunchyroll that only send the episode title)
+- Music apps show your top artists instead (the song is already in the clock window)
+- Debug: set `DEBUG = true` in Watch.kt to dump every media session to Logcat (`adb logcat -s JRPG`)
+
 ## What's new in v0.2
 - The wheel is now a big list: 6 rows at a time, a color square per app, ▲ / ▼ N MORE when there's more
 - Pages with ◂▸: ★ FAV, APPS (favorites pinned on top), INPUTS (HDMI ports), SYSTEM

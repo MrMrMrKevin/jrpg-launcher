@@ -247,6 +247,7 @@ class MainActivity : Activity() {
         val row = view.current() ?: return false
         view.menuItems = when (row) {
             is Row.App -> listOfNotNull(MenuAct.FAV, MenuAct.RENAME,
+                if (className(row.app.category, row.app.pkg) != "Music") MenuAct.SERIES else null,
                 if (view.tab == Tab.FAV || view.tab == Tab.APPS) MenuAct.MOVE else null,
                 MenuAct.HIDE, MenuAct.CANCEL)
             is Row.Input -> listOf(MenuAct.RENAME, MenuAct.CANCEL)
@@ -271,6 +272,11 @@ class MainActivity : Activity() {
                 is Row.Input -> startRename(row.input.id, row.input.label, row.name, row.color)
                 is Row.Sys -> startRename("sys:${row.item.name}", row.item.label, row.name, row.color)
                 null -> {}
+            }
+            MenuAct.SERIES -> if (row is Row.App) {
+                view.name.start("series:${row.app.pkg}", "", repo.customName("series:${row.app.pkg}").orEmpty(), row.color,
+                    "Series name for ${row.name} (empty = none)")
+                view.mode = Mode.RENAME
             }
             MenuAct.MOVE -> view.mode = Mode.MOVE
             MenuAct.HIDE -> if (row is Row.App) {
@@ -342,7 +348,11 @@ class MainActivity : Activity() {
         val s = ne.text.toString().trim()
         val restore = s.isEmpty() || s == ne.original
         repo.setName(ne.key, if (restore) "" else s)
-        view.showToast(if (restore) "Name restored: ${ne.original}" else "Renamed to $s")
+        view.showToast(when {
+            ne.key.startsWith("series:") -> if (restore) "Series name cleared" else "Series name: $s"
+            restore -> "Name restored: ${ne.original}"
+            else -> "Renamed to $s"
+        })
         view.mode = Mode.HOME
         view.clampSel()
     }
@@ -359,8 +369,8 @@ class MainActivity : Activity() {
         }
         fun save() { ne.text.clear(); ne.text.append(et.text.toString().take(NameEntry.MAX)); finishRename() }
         val dlg = AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-            .setTitle("Rename ${ne.original}")
-            .setMessage("Leave empty to restore the real name.")
+            .setTitle(ne.heading.ifEmpty { "Rename ${ne.original}" })
+            .setMessage(if (ne.heading.isEmpty()) "Leave empty to restore the real name." else "Leave empty for none.")
             .setView(et)
             .setPositiveButton("Save") { _, _ -> save() }
             .setNegativeButton("Cancel", null)

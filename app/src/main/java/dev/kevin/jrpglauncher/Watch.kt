@@ -1,106 +1,78 @@
 package dev.kevin.jrpglauncher
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.PlaybackState
+import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
 import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
 
-/** The last thing an app played and where it was left off. */
+/** Turn on to dump every media session to Logcat (tag JRPG) whenever it changes. */
+const val DEBUG = false
+
+/** The last thing an app played, as its media session described it. */
 data class Watched(
-    val title: String,      // episode / video / song title
-    val series: String,     // show, channel or artist ("" if unknown)
-    val season: Int?,
-    val episode: Int?,
+    val title: String,      // DISPLAY_TITLE ?: TITLE
+    val subtitle: String,   // DISPLAY_SUBTITLE ?: ARTIST ?: ALBUM ("" if none, or if it just repeats the title)
     val posMs: Long,
-    val durMs: Long,
-    val at: Long,           // wall-clock time it was last seen
+    val durMs: Long,        // 0 = unknown (e.g. live streams)
+    val at: Long,           // wall-clock time it was last updated
+    val accent: Int?,       // androidx.car.app.mediaextensions.KEY_MEDIA_ACCENT_COLOR
 )
 
 /**
- * Remembers what each app last played, read from its media session (title, show, position, length).
- * Google TV's own "Continue watching" list is closed to third-party apps, so this is built up while
- * you watch: MediaListener records every session change, plus a snapshot every 30 s during playback.
+ * Remembers what each app last played. Google TV's Continue Watching isn't readable by third-party
+ * apps, so MediaListener feeds every media-session change in here, even while the launcher is hidden.
  */
 object WatchLog {
+    private const val ACCENT_KEY = "androidx.car.app.mediaextensions.KEY_MEDIA_ACCENT_COLOR"
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("watch", Context.MODE_PRIVATE)
-
-    private val SE = Regex("""(?i)\bS(?:eason)?\s*(\d{1,2})\s*[,:·|\-]?\s*E(?:p(?:isode)?\.?)?\s*(\d{1,4})\b""")
-    private val SEASON = Regex("""(?i)\bSeason\s*(\d{1,2})\b""")
-    private val EPISODE = Regex("""(?i)\b(?:Episode|Ep\.?)\s*(\d{1,4})\b""")
-
-    /** Internal ids like "spotify:album:4w5y…" or URLs. */
-    private val INTERNAL_ID = Regex("""^([\w.-]+:){2,}\S*$|^https?://\S+$""")
-
-    private val KNOWN = setOf(MediaMetadata.METADATA_KEY_TITLE, MediaMetadata.METADATA_KEY_DISPLAY_TITLE,
-        MediaMetadata.METADATA_KEY_ART_URI, MediaMetadata.METADATA_KEY_ALBUM_ART_URI, MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI,
-        MediaMetadata.METADATA_KEY_MEDIA_ID, MediaMetadata.METADATA_KEY_MEDIA_URI)
-
-    /** Text values in a Bundle (skips ids and URLs). */
-    private fun bundleTexts(b: Bundle): List<String> = try {
-        b.keySet().mapNotNull { k ->
-            @Suppress("DEPRECATION")
-            val v = b.get(k)
-            if (v is CharSequence && !k.contains("id", true) && !k.contains("uri", true) && !k.contains("url", true))
-                "${v}" else null
-        }
-    } catch (e: Exception) { emptyList() }
+    private val io = Executors.newSingleThreadExecutor()
+    /** Last title we saved artwork for, per package (so artwork is only saved once per item). */
+    private val artFor = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     fun get(ctx: Context, pkg: String): Watched? = try {
         prefs(ctx).getString(pkg, null)?.let { s ->
             val j = JSONObject(s)
-            Watched(j.getString("title"), j.optString("series"),
-                j.optInt("season", -1).takeIf { it >= 0 }, j.optInt("episode", -1).takeIf { it >= 0 },
-                j.optLong("pos"), j.optLong("dur"), j.optLong("at"))
+            Watched(j.getString("title"), j.optString("subtitle", j.optString("series")),
+                j.optLong("pos"), j.optLong("dur"), j.optLong("at"),
+                if (j.has("accent")) j.getInt("accent") else null)
         }
     } catch (e: Exception) { null }
 
     private fun save(ctx: Context, pkg: String, w: Watched) {
-        val j = JSONObject().put("title", w.title).put("series", w.series)
+        val j = JSONObject().put("title", w.title).put("subtitle", w.subtitle)
             .put("pos", w.posMs).put("dur", w.durMs).put("at", w.at)
-        w.season?.let { j.put("season", it) }
-        w.episode?.let { j.put("episode", it) }
+        w.accent?.let { j.put("accent", it) }
         prefs(ctx).edit().putString(pkg, j.toString()).apply()
     }
+
+    fun artFile(ctx: Context, pkg: String) = File(File(ctx.filesDir, "art"), "$pkg.png")
+
+    /** Accent color from live metadata, if the app sends one. */
+    fun accent(md: MediaMetadata?): Int? =
+        if (md != null && md.containsKey(ACCENT_KEY)) md.getLong(ACCENT_KEY).toInt() else null
 
     /** Saves the controller's current item, if it has a title. */
     fun record(ctx: Context, c: MediaController) {
         try {
             val pkg = c.packageName ?: return
             if (pkg == ctx.packageName || pkg == "com.android.bluetooth") return
+            if (DEBUG) MediaDebug.dump(c)
             val md = c.metadata ?: return
-            fun s(key: String) = md.getString(key)?.trim()?.takeIf { it.isNotEmpty() }
-            val rawTitle = s(MediaMetadata.METADATA_KEY_DISPLAY_TITLE) ?: s(MediaMetadata.METADATA_KEY_TITLE) ?: return
-            // Apps put the show name / season / episode in different places: standard metadata keys,
-            // the description, extra metadata keys, the session queue title or the current queue item.
-            val desc = md.description
-            val item = c.queue?.let { q -> q.firstOrNull { it.queueId == c.playbackState?.activeQueueItemId } }?.description
-            val extras = listOfNotNull(c.extras, desc?.extras, item?.extras).flatMap { bundleTexts(it) }
-            val metaExtras = md.keySet().filter { it !in KNOWN }.mapNotNull { k -> md.getText(k)?.toString() }
-            val others = (listOfNotNull(
-                s(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE), s(MediaMetadata.METADATA_KEY_ALBUM),
-                s(MediaMetadata.METADATA_KEY_ARTIST), s(MediaMetadata.METADATA_KEY_ALBUM_ARTIST),
-                s(MediaMetadata.METADATA_KEY_AUTHOR), s(MediaMetadata.METADATA_KEY_WRITER),
-                s(MediaMetadata.METADATA_KEY_DISPLAY_DESCRIPTION),
-                desc?.subtitle?.toString(), desc?.description?.toString(),
-                c.queueTitle?.toString(), item?.title?.toString(), item?.subtitle?.toString(), item?.description?.toString(),
-            ) + metaExtras + extras).map { it.trim() }.filter { it.isNotEmpty() && it.length < 200 && !INTERNAL_ID.matches(it) }.distinct()
-            Log.i("JrpgWatch", "$pkg title=$rawTitle others=$others keys=${md.keySet().joinToString()} " +
-                "track=${md.getLong(MediaMetadata.METADATA_KEY_TRACK_NUMBER)} disc=${md.getLong(MediaMetadata.METADATA_KEY_DISC_NUMBER)}")
-            val all = listOf(rawTitle) + others
-            var season: Int? = null; var episode: Int? = null
-            for (t in all) {
-                SE.find(t)?.let { m -> if (season == null) season = m.groupValues[1].toInt(); if (episode == null) episode = m.groupValues[2].toInt() }
-            }
-            if (season == null) all.firstNotNullOfOrNull { SEASON.find(it) }?.let { season = it.groupValues[1].toInt() }
-            if (episode == null) all.firstNotNullOfOrNull { EPISODE.find(it) }?.let { episode = it.groupValues[1].toInt() }
-            // "S2 E5 - The Title" -> "The Title"
-            val title = rawTitle.replace(SE, "").replace(EPISODE, "").trim(' ', '-', '·', ':', '|', ',').ifEmpty { rawTitle }
-            val series = others.firstOrNull { it != rawTitle && SE.replace(it, "").isNotBlank() }
-                ?.let { SE.replace(it, "").trim(' ', '-', '·', ':', '|', ',') }.orEmpty()
+            fun s(key: String) = md.getText(key)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+            val title = s(MediaMetadata.METADATA_KEY_DISPLAY_TITLE) ?: s(MediaMetadata.METADATA_KEY_TITLE) ?: return
+            val subtitle = listOfNotNull(s(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE), s(MediaMetadata.METADATA_KEY_ARTIST),
+                s(MediaMetadata.METADATA_KEY_ALBUM)).firstOrNull { it != title }.orEmpty()
 
             val st = c.playbackState
             var pos = when {
@@ -112,11 +84,127 @@ object WatchLog {
             val dur = md.getLong(MediaMetadata.METADATA_KEY_DURATION).coerceAtLeast(0L)
             if (dur > 0) pos = pos.coerceAtMost(dur)
             // A stopped session often reports 0: keep the last known spot for the same item.
-            val prev = get(ctx, pkg)
-            if (pos == 0L && prev != null && prev.title == title) pos = prev.posMs
-            save(ctx, pkg, Watched(title, series, season, episode, pos, if (dur > 0) dur else prev?.takeIf { it.title == title }?.durMs ?: 0L,
-                System.currentTimeMillis()))
+            val prev = get(ctx, pkg)?.takeIf { it.title == title }
+            if (pos == 0L && prev != null) pos = prev.posMs
+            save(ctx, pkg, Watched(title, subtitle, pos, if (dur > 0) dur else prev?.durMs ?: 0L,
+                System.currentTimeMillis(), accent(md) ?: prev?.accent))
+            saveArt(ctx, pkg, title, md)
         } catch (e: Exception) { }
+    }
+
+    /** Artwork: the bitmap in the metadata, else downloaded from its URI; 200 px wide PNG in app storage. */
+    private fun saveArt(ctx: Context, pkg: String, title: String, md: MediaMetadata) {
+        if (artFor[pkg] == title) return
+        val bmp = listOf(MediaMetadata.METADATA_KEY_ALBUM_ART, MediaMetadata.METADATA_KEY_ART, MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+            .firstNotNullOfOrNull { md.getBitmap(it) }
+        val uri = listOf(MediaMetadata.METADATA_KEY_ART_URI, MediaMetadata.METADATA_KEY_ALBUM_ART_URI, MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI)
+            .firstNotNullOfOrNull { md.getString(it)?.takeIf { u -> u.isNotBlank() } }
+        if (bmp == null && uri == null) return
+        artFor[pkg] = title
+        // Copy now: the session may recycle its bitmap later.
+        val copy = bmp?.let { scale(it) }
+        val app = ctx.applicationContext
+        io.execute {
+            try {
+                val out = copy ?: load(app, uri!!)?.let { scale(it) } ?: run { artFor.remove(pkg); return@execute }
+                val f = artFile(app, pkg)
+                f.parentFile?.mkdirs()
+                val tmp = File(f.path + ".tmp")
+                tmp.outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                tmp.renameTo(f)
+            } catch (e: Throwable) { artFor.remove(pkg) }
+        }
+    }
+
+    private fun scale(b: Bitmap): Bitmap {
+        val w = 200
+        val h = maxOf(1, b.height * w / maxOf(1, b.width))
+        return Bitmap.createScaledBitmap(b, w, h, true)
+    }
+
+    private fun load(ctx: Context, uri: String): Bitmap? = try {
+        val u = Uri.parse(uri)
+        when (u.scheme) {
+            "http", "https" -> {
+                val conn = URL(uri).openConnection() as HttpURLConnection
+                conn.connectTimeout = 8000; conn.readTimeout = 10000
+                try { conn.inputStream.use { BitmapFactory.decodeStream(it) } } finally { conn.disconnect() }
+            }
+            "content", "android.resource", "file" -> ctx.contentResolver.openInputStream(u)?.use { BitmapFactory.decodeStream(it) }
+            else -> null
+        }
+    } catch (e: Throwable) { null }
+
+    private val SE = Regex("""(?i)\bS(?:eason)?\s*0*(\d{1,2})\s*[,:·|\-]?\s*E(?:p(?:isode)?\.?)?\s*0*(\d{1,4})\b""")
+    private val EPISODE = Regex("""(?i)\b(?:Episode|Ep\.?)\s*0*(\d{1,4})\b""")
+
+    /**
+     * Finds "S1 E3", "S01E03", "Season 1 Episode 3" (or just "Episode 3") in the text.
+     * Returns ("S1 · E3" or "E3", the text with that part removed), or null if there's none.
+     */
+    fun episodeTag(text: String): Pair<String, String>? {
+        val m = SE.find(text)
+        if (m != null) return "S${m.groupValues[1]} · E${m.groupValues[2]}" to clean(text.removeRange(m.range))
+        val e = EPISODE.find(text) ?: return null
+        return "E${e.groupValues[1]}" to clean(text.removeRange(e.range))
+    }
+
+    private fun clean(s: String) = s.trim(' ', '-', '·', ':', '|', ',').replace(Regex("\\s{2,}"), " ")
+}
+
+/** Debug helper (DEBUG flag): every metadata key/value and queue item, logged when it changes. */
+object MediaDebug {
+    private val last = HashMap<String, String>()
+    private val LONG_KEYS = setOf(MediaMetadata.METADATA_KEY_DURATION, MediaMetadata.METADATA_KEY_YEAR,
+        MediaMetadata.METADATA_KEY_TRACK_NUMBER, MediaMetadata.METADATA_KEY_NUM_TRACKS,
+        MediaMetadata.METADATA_KEY_DISC_NUMBER, MediaMetadata.METADATA_KEY_BT_FOLDER_TYPE,
+        "android.media.metadata.ADVERTISEMENT", "android.media.metadata.DOWNLOAD_STATUS")
+    private val BITMAP_KEYS = setOf(MediaMetadata.METADATA_KEY_ART, MediaMetadata.METADATA_KEY_ALBUM_ART,
+        MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+    private val RATING_KEYS = setOf(MediaMetadata.METADATA_KEY_RATING, MediaMetadata.METADATA_KEY_USER_RATING)
+
+    private fun bundle(b: Bundle?): String = if (b == null) "null" else try {
+        b.keySet().joinToString(", ", "{", "}") { k ->
+            @Suppress("DEPRECATION") val v = b.get(k)
+            "$k=${if (v is Bundle) bundle(v) else v}"
+        }
+    } catch (e: Exception) { "{unreadable: $e}" }
+
+    fun dump(c: MediaController) {
+        try {
+            val sb = StringBuilder()
+            val md = c.metadata
+            sb.append("session ${c.packageName} state=${c.playbackState?.state} pos=${c.playbackState?.position}\n")
+            sb.append("  extras=${bundle(c.extras)}\n")
+            if (md == null) sb.append("  metadata=null\n") else {
+                sb.append("  metadata (${md.size()} keys):\n")
+                for (k in md.keySet().sorted()) {
+                    val v: Any? = when {
+                        k in LONG_KEYS -> md.getLong(k)
+                        k in BITMAP_KEYS -> md.getBitmap(k)?.let { "Bitmap ${it.width}x${it.height}" }
+                        k in RATING_KEYS -> md.getRating(k)
+                        else -> md.getText(k) ?: md.getLong(k)
+                    }
+                    sb.append("    $k = $v\n")
+                }
+                val d = md.description
+                sb.append("  description: title=${d.title} subtitle=${d.subtitle} description=${d.description} " +
+                    "mediaId=${d.mediaId} iconUri=${d.iconUri} extras=${bundle(d.extras)}\n")
+            }
+            val q = c.queue
+            sb.append("  queueTitle=${c.queueTitle} queue=${q?.size ?: "null"} active=${c.playbackState?.activeQueueItemId}\n")
+            q?.forEach { item ->
+                val d = item.description
+                sb.append("    [${item.queueId}] title=${d.title} subtitle=${d.subtitle} description=${d.description} " +
+                    "mediaId=${d.mediaId} extras=${bundle(d.extras)}\n")
+            }
+            val dump = sb.toString()
+            val key = c.sessionToken.toString()
+            val sig = dump.substringAfter('\n')   // ignore position-only changes
+            if (last[key] == sig) return
+            last[key] = sig
+            dump.trimEnd().lines().forEach { Log.i("JRPG", it) }
+        } catch (e: Exception) { Log.w("JRPG", "couldn't dump ${c.packageName}: $e") }
     }
 }
 

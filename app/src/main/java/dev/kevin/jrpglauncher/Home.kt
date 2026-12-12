@@ -17,7 +17,7 @@ enum class SysItem(val label: String) {
 }
 
 /** Hold-OK menu actions. */
-enum class MenuAct { FAV, RENAME, MOVE, HIDE, CANCEL }
+enum class MenuAct { FAV, RENAME, SERIES, MOVE, HIDE, CANCEL }
 
 /** One row of the home list. */
 sealed class Row(val name: String, val color: Int) {
@@ -57,6 +57,7 @@ class NameEntry {
 
     var key = ""          // package name or TV input id
     var original = ""     // the real label
+    var heading = ""      // shown top-right instead of "Real name: …" if set
     var color = Colors.YELLOW
     val text = StringBuilder()
     var row = 0
@@ -65,8 +66,8 @@ class NameEntry {
     val letterRows = (CHARS.size + COLS - 1) / COLS
     val buttonRow get() = letterRows
 
-    fun start(key: String, original: String, current: String, color: Int) {
-        this.key = key; this.original = original; this.color = color
+    fun start(key: String, original: String, current: String, color: Int, heading: String = "") {
+        this.key = key; this.original = original; this.color = color; this.heading = heading
         text.clear(); text.append(current.take(MAX))
         row = 0; col = 0
     }

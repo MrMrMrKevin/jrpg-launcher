@@ -1,6 +1,8 @@
 package dev.kevin.jrpglauncher
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.os.SystemClock
 import android.view.View
@@ -307,13 +309,15 @@ class LauncherView(ctx: Context, private val repo: AppRepo, private val info: In
         val np = nowPlaying
         if (np != null) {
             d.txt(c, "♪ Now playing", L + 20, 128f, 15f, Colors.YELLOW)
+            var tx = L + 140
+            nowPlayingArt(np)?.let { d.pixelArt(c, it, tx, 112f, 20f, 20f, frame = false); tx += 28f }
             d.txt(c, if (np.artist.isNotEmpty()) "${np.title} — ${np.artist}" else np.title,
-                L + 140, 128f, 15f, Colors.WHITE, maxW = R - L - 260)
+                tx, 128f, 15f, Colors.WHITE, maxW = R - 140 - tx)
             d.txt(c, np.app, R - 20, 128f, 15f, Colors.DIM1, false, 2, maxW = 110f)
             d.txt(c, mmss(np.posMs), L + 20, 152f, 10f, Colors.DIM1, true)
             d.txt(c, if (np.durMs > 0) mmss(np.durMs) else "--:--", R - 20, 152f, 10f, Colors.DIM1, true, 2)
             val frac = if (np.durMs > 0) np.posMs.toFloat() / np.durMs else 0f
-            d.bar(c, L + 80, 141f, R - 80, frac, np.color)
+            d.bar(c, L + 80, 141f, R - 80, frac, np.accent ?: np.color)
         } else {
             d.txt(c, "♪ All is quiet…", L + 20, 128f, 15f, Colors.DIM2)
             d.txt(c, "No music playing", R - 20, 128f, 15f, Colors.DIM3, false, 2)
@@ -342,7 +346,8 @@ class LauncherView(ctx: Context, private val repo: AppRepo, private val info: In
             return
         }
         // Thumbnail box (pixel placeholder for now) and two lines of text beside it.
-        d.placeholder(c, L + 20, 216f, 100f, 60f, row.color)
+        val art = (row as? Row.App)?.let { savedArt(it.app.pkg) }
+        if (art != null) d.pixelArt(c, art, L + 20, 216f, 100f, 60f) else d.placeholder(c, L + 20, 216f, 100f, 60f, row.color)
         // 8-bit app icon under "★ FAVORITE" in the top-right corner.
         val icon = (row as? Row.App)?.let { repo.pixelIcon(it.app.pkg) }
         if (icon != null) d.pixelIcon(c, icon, R - 76f, 216f, 56f)
@@ -362,10 +367,13 @@ class LauncherView(ctx: Context, private val repo: AppRepo, private val info: In
                 if (best?.pkg == a.pkg && play >= 60_000L) d.txt(c, "♛ MOST PLAYED", hx, 204f, 11f, Colors.YELLOW, true, 2)
                 // Recently played beside the thumbnail (music: top artists; the song is in the clock window).
                 val music = className(a.category, a.pkg) == "Music"
-                if (music) drawArtists(c, tx, tx + tw, a) else drawContinue(c, tx, tx + tw, a)
-                val last = maxOf(info.usage[a.pkg]?.lastUsed ?: 0L, repo.lastOpened(a.pkg))
-                bottom = if (last > 0) "Last played ${ago(last)}" else "Not played yet"
-                bottomColor = Colors.DIM1
+                val w = WatchLog.get(context, a.pkg)
+                if (music) drawArtists(c, tx, tx + tw, a) else drawLastPlayed(c, tx, tx + tw, a, w)
+                if (!music && w != null) drawLeftOff(c, L, R, a, w) else {
+                    val last = maxOf(info.usage[a.pkg]?.lastUsed ?: 0L, repo.lastOpened(a.pkg))
+                    bottom = if (last > 0) "Last played ${ago(last)}" else "Not played yet"
+                    bottomColor = Colors.DIM1
+                }
                 if (music) Listening.since(context, a.pkg).takeIf { it > 0 }?.let {
                     d.txt(c, "Counting since ${sinceFmt.format(Date(it))}", R - 20, 320f, 15f, Colors.DIM2, false, 2)
                 }
@@ -429,29 +437,62 @@ class LauncherView(ctx: Context, private val repo: AppRepo, private val info: In
         }
     }
 
-    /** Last episode / video the app played, with an HP-style bar for where it was left off. */
-    private fun drawContinue(c: Canvas, x0: Float, x1: Float, a: AppEntry) {
-        val w = WatchLog.get(context, a.pkg)
+    /**
+     * "Last played" for a video app, beside the thumbnail: title (with S1 · E3 if the text has it),
+     * then the subtitle or the manual series name. Only fields that exist are drawn.
+     */
+    private fun drawLastPlayed(c: Canvas, x0: Float, x1: Float, a: AppEntry, w: Watched?) {
         if (w == null) {
-            d.txt(c, "Nothing saved yet. Play something!", x0, 264f, 15f, Colors.DIM2, maxW = x1 - x0)
-            d.txt(c, "Left off", x0, 286f, 15f, Colors.DIM3)
-            d.bar(c, x0 + 76, 275f, x1 - 112, 0f, Colors.DIM3, Colors.DIM3)
-            d.txt(c, "--:--", x1, 286f, 15f, Colors.DIM3, false, 2)
+            d.txt(c, "Nothing played yet", x0, 264f, 16f, Colors.DIM2, maxW = x1 - x0)
             return
         }
-        // Series · S1 E5 · Episode title (each part only if the app shares it)
+        val tag = WatchLog.episodeTag(w.title) ?: WatchLog.episodeTag(w.subtitle)
+        val title = WatchLog.episodeTag(w.title)?.second?.ifEmpty { null } ?: w.title
         var x = x0
-        if (w.series.isNotEmpty()) x += d.txt(c, "${w.series} · ", x, 264f, 16f, Colors.DIM1, maxW = (x1 - x0) * 0.45f)
-        val ep = listOfNotNull(w.season?.let { "S$it" }, w.episode?.let { "E$it" }).joinToString(" ")
-        if (ep.isNotEmpty()) x += d.txt(c, ep, x, 264f, 16f, Colors.YELLOW) + 8f
-        d.txt(c, w.title, x, 264f, 16f, Colors.WHITE, maxW = x1 - x)
-        // HP bar: green while lots is left, amber past 75%, red near the end.
-        val frac = if (w.durMs > 0) w.posMs.toFloat() / w.durMs else 0f
-        val col = when { frac >= 0.9f -> Colors.RED; frac >= 0.75f -> Colors.AMBER; else -> Colors.GREEN }
-        d.txt(c, "Left off", x0, 286f, 15f, Colors.WHITE)
-        d.bar(c, x0 + 76, 275f, x1 - 112, frac, col)
-        d.txt(c, if (w.durMs > 0) "${hms(w.posMs)} / ${hms(w.durMs)}" else hms(w.posMs),
-            x1, 286f, 15f, Colors.WHITE, false, 2, maxW = 106f)
+        if (tag != null) x += d.txt(c, tag.first, x, 264f, 16f, Colors.YELLOW) + 10f
+        d.txt(c, title, x, 264f, 16f, Colors.WHITE, maxW = x1 - x)
+        val sub = (WatchLog.episodeTag(w.subtitle)?.second ?: w.subtitle).ifEmpty { repo.customName("series:${a.pkg}").orEmpty() }
+        if (sub.isNotEmpty()) d.txt(c, sub, x0, 286f, 15f, Colors.DIM1, maxW = x1 - x0)
+    }
+
+    /** Bottom row: where it was left off (bar in the app color, or "Paused at" with no length) and how long ago. */
+    private fun drawLeftOff(c: Canvas, L: Float, R: Float, a: AppEntry, w: Watched) {
+        val agoW = d.txt(c, ago(w.at), R - 20, 320f, 15f, Colors.DIM2, false, 2) + 20f
+        if (w.durMs > 0) {
+            d.txt(c, "Left off", L + 20, 320f, 15f, Colors.WHITE)
+            val timeX = R - 20 - agoW
+            val tw = d.txt(c, "${hms(w.posMs)} / ${hms(w.durMs)}", timeX, 320f, 15f, Colors.WHITE, false, 2)
+            d.bar(c, L + 96, 309f, timeX - tw - 14f, w.posMs.toFloat() / w.durMs, a.color)
+        } else d.txt(c, "Paused at ${hms(w.posMs)}", L + 20, 320f, 15f, Colors.WHITE)
+    }
+
+    // ---------------- Pixelated artwork ----------------
+    private class Pix(val key: String, val bmp: Bitmap)
+    private val pixCache = HashMap<String, Pix>()
+
+    /** Center-crops to w:h, shrinks to w x h with no filtering (chunky pixels), cached under [slot]. */
+    private fun pixelated(slot: String, key: String, w: Int, h: Int, src: () -> Bitmap?): Bitmap? {
+        pixCache[slot]?.let { if (it.key == key) return it.bmp }
+        val b = try { src() } catch (e: Throwable) { null } ?: run { pixCache.remove(slot); return null }
+        val scale = maxOf(w.toFloat() / b.width, h.toFloat() / b.height)
+        val cw = (w / scale).toInt().coerceIn(1, b.width); val ch = (h / scale).toInt().coerceIn(1, b.height)
+        val crop = Bitmap.createBitmap(b, (b.width - cw) / 2, (b.height - ch) / 2, cw, ch)
+        val out = Bitmap.createScaledBitmap(crop, w, h, false)
+        pixCache[slot] = Pix(key, out)
+        return out
+    }
+
+    /** Saved artwork for the app's last played item, pixelated to fit the 100x60 thumbnail. */
+    private fun savedArt(pkg: String): Bitmap? {
+        val f = WatchLog.artFile(context, pkg)
+        if (!f.exists()) return null
+        return pixelated("status", "$pkg:${f.lastModified()}", 40, 24) { BitmapFactory.decodeFile(f.path) }
+    }
+
+    /** Now-playing artwork as a small pixelated square (live bitmap, else the saved one for that title). */
+    private fun nowPlayingArt(np: NowPlaying): Bitmap? = pixelated("np", "${np.pkg}:${np.title}:${np.art != null}", 12, 12) {
+        np.art ?: WatchLog.artFile(context, np.pkg).takeIf { it.exists() && WatchLog.get(context, np.pkg)?.title == np.title }
+            ?.let { BitmapFactory.decodeFile(it.path) }
     }
 
     private fun drawSystem(c: Canvas, L: Float, R: Float, th: Colors.WinTheme) {
@@ -511,6 +552,7 @@ class LauncherView(ctx: Context, private val repo: AppRepo, private val info: In
     fun menuLabel(a: MenuAct): String = when (a) {
         MenuAct.FAV -> if ((menuRow as? Row.App)?.fav == true) "Unfavorite" else "★ Favorite"
         MenuAct.RENAME -> "Rename"
+        MenuAct.SERIES -> "Set series name"
         MenuAct.MOVE -> "Move"
         MenuAct.HIDE -> "Hide"
         MenuAct.CANCEL -> "Cancel"
@@ -547,7 +589,7 @@ class LauncherView(ctx: Context, private val repo: AppRepo, private val info: In
         // Typed name with one slot per letter and a blinking cursor.
         d.window(c, 140f, 40f, 1140f, 170f, th)
         d.txt(c, "NAME ENTRY", 164f, 70f, 11f, Colors.DIM2, true)
-        d.txt(c, "Real name: ${ne.original}", 1116f, 70f, 16f, Colors.DIM1, false, 2, maxW = 560f)
+        d.txt(c, ne.heading.ifEmpty { "Real name: ${ne.original}" }, 1116f, 70f, 16f, Colors.DIM1, false, 2, maxW = 560f)
         val fs = 36f
         val slot = d.measure("W", fs, true)
         val x0 = 640f - slot * NameEntry.MAX / 2

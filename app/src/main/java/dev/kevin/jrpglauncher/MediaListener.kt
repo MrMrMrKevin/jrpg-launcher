@@ -15,6 +15,11 @@ import android.service.notification.NotificationListenerService
  * where it was left off (WatchLog), even while the launcher is in the background.
  */
 class MediaListener : NotificationListenerService() {
+    companion object {
+        /** Live media sessions while this service is connected (null when it isn't). Read by Info.nowPlaying(). */
+        @Volatile var sessions: List<MediaController>? = null
+    }
+
     private val h = Handler(Looper.getMainLooper())
     private var msm: MediaSessionManager? = null
     private val tracked = HashMap<MediaController, MediaController.Callback>()
@@ -63,6 +68,7 @@ class MediaListener : NotificationListenerService() {
 
     override fun onListenerDisconnected() {
         try { msm?.removeOnActiveSessionsChangedListener(sessionsChanged) } catch (e: Exception) { }
+        sessions = null
         h.removeCallbacks(snapshot)
         for ((c, cb) in tracked) c.unregisterCallback(cb)
         tracked.clear()
@@ -70,6 +76,7 @@ class MediaListener : NotificationListenerService() {
     }
 
     private fun track(list: List<MediaController>) {
+        sessions = list
         val tokens = list.map { it.sessionToken }.toSet()
         tracked.keys.filter { it.sessionToken !in tokens }.forEach { c -> tracked.remove(c)?.let { c.unregisterCallback(it) } }
         for (c in list) {

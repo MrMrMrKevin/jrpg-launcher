@@ -107,6 +107,13 @@ class Draw(ctx: Context) {
         c.drawBitmap(bmp, null, RectF(l, t, l + size, t + size), pix)
     }
 
+    /** Pre-pixelated bitmap scaled up with no smoothing, optionally in a white thumbnail frame. */
+    fun pixelArt(c: Canvas, bmp: Bitmap, l: Float, t: Float, w: Float, h: Float, frame: Boolean = true) {
+        if (frame) rect(c, l - 3, t - 3, l + w + 3, t + h + 3, Colors.BORDER, 4f)
+        pix.isFilterBitmap = false
+        c.drawBitmap(bmp, null, RectF(l, t, l + w, t + h), pix)
+    }
+
     /** Rectangle outline. */
     fun box(c: Canvas, l: Float, t: Float, r: Float, b: Float, color: Int, w: Float = 3f) {
         rect(c, l, t, r, t + w, color); rect(c, l, b - w, r, b, color)

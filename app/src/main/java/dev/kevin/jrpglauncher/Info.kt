@@ -23,7 +23,9 @@ import java.util.Locale
 import java.util.TimeZone
 
 data class Weather(val line: String, val sun: String)
-data class NowPlaying(val title: String, val artist: String, val app: String, val color: Int, val posMs: Long, val durMs: Long)
+/** accent = the session's KEY_MEDIA_ACCENT_COLOR if sent; art = the metadata's artwork bitmap if sent. */
+data class NowPlaying(val title: String, val artist: String, val app: String, val color: Int, val posMs: Long, val durMs: Long,
+                      val pkg: String, val accent: Int?, val art: android.graphics.Bitmap?)
 /** kind: "Wi-Fi", "Ethernet" or "Network". online = has validated internet. bars 0..4 for Wi-Fi, else -1. */
 data class Net(val kind: String, val connected: Boolean, val online: Boolean, val bars: Int)
 /** An HDMI port (or the CEC device plugged into it). */
@@ -223,9 +225,10 @@ class Info(private val ctx: Context) {
 
     // ---------------- Now playing (needs notification-listener access, granted by install.ps1) ----------------
     fun nowPlaying(): NowPlaying? = try {
-        val msm = ctx.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
-        val sessions = msm.getActiveSessions(ComponentName(ctx, MediaListener::class.java))
-        sessions.forEach { WatchLog.record(ctx, it) }
+        // MediaListener keeps the live session list (and records history in the background);
+        // ask the system directly only if that service isn't connected.
+        val sessions = MediaListener.sessions ?: (ctx.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager)
+            .getActiveSessions(ComponentName(ctx, MediaListener::class.java))
         val c = sessions.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
         if (c == null) null else {
             val md = c.metadata
@@ -240,7 +243,11 @@ class Info(private val ctx: Context) {
                 val ai = ctx.packageManager.getApplicationInfo(c.packageName, 0)
                 ctx.packageManager.getApplicationLabel(ai).toString()
             } catch (e: Exception) { c.packageName }
-            NowPlaying(title, artist, label, Colors.forApp(c.packageName), pos, dur)
+            val art = md?.let { m ->
+                listOf(MediaMetadata.METADATA_KEY_ALBUM_ART, MediaMetadata.METADATA_KEY_ART, MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+                    .firstNotNullOfOrNull { m.getBitmap(it) }
+            }
+            NowPlaying(title, artist, label, Colors.forApp(c.packageName), pos, dur, c.packageName, WatchLog.accent(md), art)
         }
     } catch (e: Exception) { null }
 }
