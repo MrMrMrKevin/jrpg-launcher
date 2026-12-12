@@ -381,7 +381,8 @@ class LauncherView(ctx: Context, private val repo: AppRepo, private val info: In
                 if (row.fav) hx -= d.txt(c, "★ FAVORITE", hx, 204f, 11f, Colors.YELLOW, true, 2) + 24f
                 badge?.let { d.txt(c, it.uppercase(), hx, 204f, 11f, Colors.YELLOW, true, 2) }
                 badge = null
-                drawContinue(c, L, R, th, a)
+                // Music is already shown in the clock window's now-playing line.
+                if (className(a.category, a.pkg) != "Music") drawContinue(c, L, R, th, a)
             }
             is Row.Input -> {
                 val inp = row.input

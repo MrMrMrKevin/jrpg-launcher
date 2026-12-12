@@ -4,7 +4,9 @@ import android.content.Context
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.PlaybackState
+import android.os.Bundle
 import android.os.SystemClock
+import android.util.Log
 import org.json.JSONObject
 
 /** The last thing an app played and where it was left off. */
@@ -29,6 +31,23 @@ object WatchLog {
     private val SE = Regex("""(?i)\bS(?:eason)?\s*(\d{1,2})\s*[,:·|\-]?\s*E(?:p(?:isode)?\.?)?\s*(\d{1,4})\b""")
     private val SEASON = Regex("""(?i)\bSeason\s*(\d{1,2})\b""")
     private val EPISODE = Regex("""(?i)\b(?:Episode|Ep\.?)\s*(\d{1,4})\b""")
+
+    /** Internal ids like "spotify:album:4w5y…" or URLs. */
+    private val INTERNAL_ID = Regex("""^([\w.-]+:){2,}\S*$|^https?://\S+$""")
+
+    private val KNOWN = setOf(MediaMetadata.METADATA_KEY_TITLE, MediaMetadata.METADATA_KEY_DISPLAY_TITLE,
+        MediaMetadata.METADATA_KEY_ART_URI, MediaMetadata.METADATA_KEY_ALBUM_ART_URI, MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI,
+        MediaMetadata.METADATA_KEY_MEDIA_ID, MediaMetadata.METADATA_KEY_MEDIA_URI)
+
+    /** Text values in a Bundle (skips ids and URLs). */
+    private fun bundleTexts(b: Bundle): List<String> = try {
+        b.keySet().mapNotNull { k ->
+            @Suppress("DEPRECATION")
+            val v = b.get(k)
+            if (v is CharSequence && !k.contains("id", true) && !k.contains("uri", true) && !k.contains("url", true))
+                "${v}" else null
+        }
+    } catch (e: Exception) { emptyList() }
 
     fun get(ctx: Context, pkg: String): Watched? = try {
         prefs(ctx).getString(pkg, null)?.let { s ->
@@ -55,11 +74,22 @@ object WatchLog {
             val md = c.metadata ?: return
             fun s(key: String) = md.getString(key)?.trim()?.takeIf { it.isNotEmpty() }
             val rawTitle = s(MediaMetadata.METADATA_KEY_DISPLAY_TITLE) ?: s(MediaMetadata.METADATA_KEY_TITLE) ?: return
-            val others = listOfNotNull(
+            // Apps put the show name / season / episode in different places: standard metadata keys,
+            // the description, extra metadata keys, the session queue title or the current queue item.
+            val desc = md.description
+            val item = c.queue?.let { q -> q.firstOrNull { it.queueId == c.playbackState?.activeQueueItemId } }?.description
+            val extras = listOfNotNull(c.extras, desc?.extras, item?.extras).flatMap { bundleTexts(it) }
+            val metaExtras = md.keySet().filter { it !in KNOWN }.mapNotNull { k -> md.getText(k)?.toString() }
+            val others = (listOfNotNull(
                 s(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE), s(MediaMetadata.METADATA_KEY_ALBUM),
                 s(MediaMetadata.METADATA_KEY_ARTIST), s(MediaMetadata.METADATA_KEY_ALBUM_ARTIST),
+                s(MediaMetadata.METADATA_KEY_AUTHOR), s(MediaMetadata.METADATA_KEY_WRITER),
                 s(MediaMetadata.METADATA_KEY_DISPLAY_DESCRIPTION),
-            )
+                desc?.subtitle?.toString(), desc?.description?.toString(),
+                c.queueTitle?.toString(), item?.title?.toString(), item?.subtitle?.toString(), item?.description?.toString(),
+            ) + metaExtras + extras).map { it.trim() }.filter { it.isNotEmpty() && it.length < 200 && !INTERNAL_ID.matches(it) }.distinct()
+            Log.i("JrpgWatch", "$pkg title=$rawTitle others=$others keys=${md.keySet().joinToString()} " +
+                "track=${md.getLong(MediaMetadata.METADATA_KEY_TRACK_NUMBER)} disc=${md.getLong(MediaMetadata.METADATA_KEY_DISC_NUMBER)}")
             val all = listOf(rawTitle) + others
             var season: Int? = null; var episode: Int? = null
             for (t in all) {
