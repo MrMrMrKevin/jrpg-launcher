@@ -48,7 +48,7 @@ class Draw(ctx: Context) {
             align: Int = 0, shadow: Int? = null, maxW: Float = 0f): Float {
         text.typeface = if (pixelFont) pixel else dot
         text.textSize = size
-        var str = s
+        var str = slashZeros(s)
         if (maxW > 0 && text.measureText(str) > maxW) {
             while (str.length > 1 && text.measureText("$str…") > maxW) str = str.dropLast(1)
             str = "$str…"
@@ -64,8 +64,11 @@ class Draw(ctx: Context) {
     fun measure(s: String, size: Float, pixelFont: Boolean): Float {
         text.typeface = if (pixelFont) pixel else dot
         text.textSize = size
-        return text.measureText(s)
+        return text.measureText(slashZeros(s))
     }
+
+    /** Every 0 is drawn as a slashed zero (both fonts have the Ø glyph). */
+    private fun slashZeros(s: String) = if ('0' in s) s.replace('0', 'Ø') else s
 
     /** Chunky progress/level bar. frac 0..1. */
     fun bar(c: Canvas, l: Float, t: Float, r: Float, frac: Float, color: Int, border: Int = Colors.BORDER) {

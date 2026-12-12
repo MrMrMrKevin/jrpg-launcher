@@ -23,7 +23,7 @@ enum class MenuAct { FAV, RENAME, MOVE, HIDE, CANCEL }
 sealed class Row(val name: String, val color: Int) {
     class App(val app: AppEntry, val fav: Boolean) : Row(app.label, app.color)
     class Input(val input: TvIn, name: String) : Row(name, Colors.BLUE)
-    class Sys(val item: SysItem) : Row(item.label, Colors.YELLOW)
+    class Sys(val item: SysItem, name: String) : Row(name, Colors.YELLOW)
 }
 
 private val VIDEO_HINTS = listOf("crunchyroll", "netflix", "youtube", "twitch", "peacock", "amazonvideo", "disney",

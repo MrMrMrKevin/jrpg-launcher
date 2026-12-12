@@ -59,7 +59,7 @@ class LauncherView(ctx: Context, private val repo: AppRepo, private val info: In
             fav.map { Row.App(it, true) } + repo.apps.filter { it.pkg !in f }.map { Row.App(it, false) }
         }
         Tab.INPUTS -> inputs.map { Row.Input(it, repo.customName(it.id) ?: it.label) }
-        Tab.SYSTEM -> SysItem.values().map { Row.Sys(it) }
+        Tab.SYSTEM -> repo.sysOrder().map { Row.Sys(it, repo.customName("sys:${it.name}") ?: it.label) }
     }
 
     fun current(): Row? = rows().getOrNull(sel)
@@ -195,12 +195,10 @@ class LauncherView(ctx: Context, private val repo: AppRepo, private val info: In
     }
 
     private fun helpText(cur: Row?): String = when {
-        mode == Mode.MOVE -> "▲▼ Move app      OK / BACK Done"
+        mode == Mode.MOVE -> if (tab == Tab.SYSTEM) "▲▼ Move item      OK / BACK Done" else "▲▼ Move app      OK / BACK Done"
         mode == Mode.APP_MENU -> "▲▼ Choose      OK Select      BACK Close"
         tab == Tab.INPUTS -> "◂▸ Page    ▲▼ Choose    OK Switch input    Hold OK Rename    BACK ★ Favorites"
-        tab == Tab.SYSTEM && cur is Row.Sys && (cur.item == SysItem.COLOR || cur.item == SysItem.SAVER) ->
-            "◂▸ Change    ▲▼ Choose    OK Change    (◂▸ turns pages on the other rows)"
-        tab == Tab.SYSTEM -> "◂▸ Page    ▲▼ Choose    OK Select    BACK ★ Favorites"
+        tab == Tab.SYSTEM -> "◂▸ Page    ▲▼ Choose    OK Select    Hold OK Rename / Move    BACK ★ Favorites"
         else -> "◂▸ Page    ▲▼ Choose    OK Open    Hold OK Options    BACK ★ Favorites"
     }
 
@@ -290,8 +288,8 @@ class LauncherView(ctx: Context, private val repo: AppRepo, private val info: In
 
     /** Right-aligned value on SYSTEM rows. */
     private fun rowValue(row: Row): String? = if (row !is Row.Sys) null else when (row.item) {
-        SysItem.COLOR -> "◂ ${theme.name} ▸"
-        SysItem.SAVER -> if (repo.saver == "photos") "◂ Photos ▸" else "◂ Starfield ▸"
+        SysItem.COLOR -> theme.name
+        SysItem.SAVER -> if (repo.saver == "photos") "Photos" else "Starfield"
         SysItem.HIDDEN -> "${repo.hidden().size} hidden"
         else -> null
     }
@@ -409,7 +407,7 @@ class LauncherView(ctx: Context, private val repo: AppRepo, private val info: In
                     SysItem.SETTINGS -> listOf("Open the TV's settings.", "")
                 }
                 bottom = when (row.item) {
-                    SysItem.COLOR, SysItem.SAVER -> "▸ ◂▸ to change"
+                    SysItem.COLOR, SysItem.SAVER -> "▸ OK to change"
                     SysItem.SAVER_NOW -> "▸ OK to start"
                     SysItem.HIDDEN -> "▸ OK to show them"
                     else -> "▸ OK to open"

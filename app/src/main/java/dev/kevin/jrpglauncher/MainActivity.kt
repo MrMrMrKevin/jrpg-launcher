@@ -212,11 +212,8 @@ class MainActivity : Activity() {
 
     // ---------------- Home actions ----------------
 
-    /** Left/Right: change the value on SYSTEM's Window color / Screensaver rows, else turn the page. */
+    /** Left/Right only turns the page. */
     private fun sideways(dir: Int) {
-        val row = view.current()
-        if (view.tab == Tab.SYSTEM && row is Row.Sys && row.item == SysItem.COLOR) { cycleTheme(dir); return }
-        if (view.tab == Tab.SYSTEM && row is Row.Sys && row.item == SysItem.SAVER) { toggleSaver(); return }
         view.switchTab(dir)
         if (view.tab == Tab.INPUTS) { view.inputs = info.inputs(); view.clampSel() }
     }
@@ -253,7 +250,7 @@ class MainActivity : Activity() {
                 if (view.tab == Tab.FAV || view.tab == Tab.APPS) MenuAct.MOVE else null,
                 MenuAct.HIDE, MenuAct.CANCEL)
             is Row.Input -> listOf(MenuAct.RENAME, MenuAct.CANCEL)
-            is Row.Sys -> return false
+            is Row.Sys -> listOf(MenuAct.RENAME, MenuAct.MOVE, MenuAct.CANCEL)
         }
         view.menuRow = row
         view.menuSel = 0
@@ -272,7 +269,8 @@ class MainActivity : Activity() {
             MenuAct.RENAME -> when (row) {
                 is Row.App -> startRename(row.app.pkg, row.app.original, row.name, row.color)
                 is Row.Input -> startRename(row.input.id, row.input.label, row.name, row.color)
-                else -> {}
+                is Row.Sys -> startRename("sys:${row.item.name}", row.item.label, row.name, row.color)
+                null -> {}
             }
             MenuAct.MOVE -> view.mode = Mode.MOVE
             MenuAct.HIDE -> if (row is Row.App) {
@@ -287,6 +285,14 @@ class MainActivity : Activity() {
     /** Moves the selected app one row. FAV reorders favorites; APPS reorders within favorites or within the rest. */
     private fun moveBy(dir: Int) {
         val rows = view.rows()
+        val sa = rows.getOrNull(view.sel) as? Row.Sys
+        val sb = rows.getOrNull(view.sel + dir) as? Row.Sys
+        if (sa != null) {
+            if (sb == null) return
+            repo.swapSys(sa.item, sb.item)
+            view.sel = view.sel + dir
+            return
+        }
         val a = rows.getOrNull(view.sel) as? Row.App ?: return
         val b = rows.getOrNull(view.sel + dir) as? Row.App ?: return
         when {

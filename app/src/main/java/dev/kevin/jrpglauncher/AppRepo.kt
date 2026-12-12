@@ -105,6 +105,20 @@ class AppRepo(private val ctx: Context) {
         if (i >= 0 && j >= 0) { f[i] = b; f[j] = a; saveFavs(f) }
     }
 
+    // ---------------- SYSTEM page order ----------------
+    fun sysOrder(): List<SysItem> {
+        val saved = prefs.getString("sys_order", "")!!.split(',')
+            .mapNotNull { n -> SysItem.values().firstOrNull { it.name == n } }
+        return saved + SysItem.values().filter { it !in saved }
+    }
+
+    fun swapSys(a: SysItem, b: SysItem) {
+        val l = sysOrder().toMutableList()
+        val i = l.indexOf(a); val j = l.indexOf(b)
+        if (i >= 0 && j >= 0) { l[i] = b; l[j] = a }
+        prefs.edit().putString("sys_order", l.joinToString(",") { it.name }).apply()
+    }
+
     // ---------------- Custom names (key = package name or TV input id) ----------------
     fun customName(key: String): String? = prefs.getString("name_$key", null)?.takeIf { it.isNotBlank() }
 
