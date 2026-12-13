@@ -18,6 +18,27 @@ Navy menu windows, pixel fonts, a bobbing hand cursor, and a status screen for e
 - **Screensaver**: photo slideshow from your own pictures, or a pixel starfield
 - **Home** always brings you back to ★ FAV; **BACK** does too
 
+## Easy install: one program (Windows)
+1. On this repo's page open **Actions > Build APK**, click the newest green run, and download
+   **JRPG-Launcher-Setup** under Artifacts. Unzip it.
+2. On the TV: **Settings > System > About**, press **OK 7 times** on **Android TV OS build**. Then
+   **Settings > System > Developer options**: turn on **USB debugging** and **Wireless debugging**.
+3. Run **JRPG-Launcher-Setup.exe** (if Windows SmartScreen warns, **More info > Run anyway**).
+   It downloads adb if you don't have it, walks you through pairing with the TV, and gives you a menu:
+
+       1  Install the JRPG Launcher and make it the home screen
+       2  Debloat (turn off preinstalled extras)
+       3  Both (recommended)
+       4  Put the normal Google TV home screen back
+       5  Undo debloat
+
+   Debloat shows the list and asks before changing anything; nothing is deleted.
+
+To build the setup program yourself: `.\scripts\build-setup.ps1` (uses the C# compiler built into
+Windows; puts it in `dist\`).
+
+The rest of this section does the same thing by hand, step by step.
+
 ## Put it on your own TV (Windows, step by step)
 
 You need a Windows PC on the same Wi-Fi/network as the TV. Nothing is rooted or permanently changed:

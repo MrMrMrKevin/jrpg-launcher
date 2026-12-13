@@ -19,3 +19,18 @@ jobs:
         with:
           name: jrpg-launcher-apk
           path: app/build/outputs/apk/release/*.apk
+
+  setup-exe:
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: jrpg-launcher-apk
+          path: apk
+      - run: powershell -ExecutionPolicy Bypass -File .\scripts\build-setup.ps1 -Apk .\apk\app-release.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JRPG-Launcher-Setup
+          path: dist/JRPG-Launcher-Setup.exe
