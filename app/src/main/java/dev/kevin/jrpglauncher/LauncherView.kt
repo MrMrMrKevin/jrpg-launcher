@@ -42,6 +42,9 @@ class LauncherView(ctx: Context, private val repo: AppRepo, private val info: In
         set(v) { sels[tab.ordinal] = v; clampSel() }
 
     var menuSel = 0
+    /** Title screen: 0 = CONTINUE, 1 = NEW GAME. */
+    var titleSel = 0
+    var continueTarget: ContinueTarget? = null
     var menuItems: List<MenuAct> = emptyList()
     var menuRow: Row? = null
     val name = NameEntry()
@@ -167,11 +170,31 @@ class LauncherView(ctx: Context, private val repo: AppRepo, private val info: In
 
     // ---------------- Boot title card ----------------
     private fun drawBoot(c: Canvas) {
-        d.txt(c, repo.bootTitle.uppercase(), 640f, 330f, 56f, Colors.WHITE, true, 1, theme.top, maxW = 1180f)
-        d.txt(c, "— ${repo.bootSubtitle} —", 640f, 390f, 24f, Colors.DIM1, false, 1, maxW = 1100f)
-        if ((SystemClock.uptimeMillis() / 600) % 2 == 0L)
-            d.txt(c, "PRESS OK", 640f, 490f, 18f, Colors.YELLOW, true, 1)
-        d.txt(c, "Loading save data…", 640f, 680f, 16f, Colors.DIM3, false, 1)
+        d.txt(c, repo.bootTitle.uppercase(), 640f, 250f, 56f, Colors.WHITE, true, 1, theme.top, maxW = 1180f)
+        d.txt(c, "— ${repo.bootSubtitle} —", 640f, 306f, 24f, Colors.DIM1, false, 1, maxW = 1100f)
+
+        // Final Fantasy-style title menu
+        val ct = continueTarget
+        val l = 420f; val r = 860f; val t = 370f; val b = 560f
+        d.window(c, l, t, r, b, theme)
+        val by = if (bob) 0f else 5f
+        val items = listOf("CONTINUE", "NEW GAME")
+        val ys = floatArrayOf(t + 58f, t + 150f)
+        for ((i, label) in items.withIndex()) {
+            val on = titleSel == i
+            val disabled = i == 0 && ct == null
+            val col = when { disabled -> Colors.DIM3; on -> Colors.YELLOW; else -> Colors.WHITE }
+            d.txt(c, label, l + 110f, ys[i], 24f, col, true, 0, Colors.OUTLINE)
+            if (on) d.hand(c, l + 46f + by, ys[i] - 22f, 2f, flip = true)
+        }
+        // What CONTINUE will open
+        if (ct != null) {
+            d.rect(c, l + 110f, ys[0] + 16f, l + 124f, ys[0] + 30f, ct.color)
+            d.txt(c, ct.name, l + 134f, ys[0] + 29f, 17f, Colors.DIM1, maxW = r - l - 160f)
+            d.txt(c, listOf(ct.detail, ago(ct.at)).filter { it.isNotEmpty() }.joinToString(" · "),
+                l + 110f, ys[0] + 53f, 15f, Colors.DIM2, maxW = r - l - 140f)
+        } else d.txt(c, "No save data", l + 110f, ys[0] + 29f, 17f, Colors.DIM3)
+        d.txt(c, "▲▼ Choose      OK Select", 640f, 640f, 17f, Colors.DIM2, false, 1)
     }
 
     // ---------------- Home ----------------

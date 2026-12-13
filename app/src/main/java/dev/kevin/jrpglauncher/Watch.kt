@@ -56,6 +56,10 @@ object WatchLog {
         prefs(ctx).edit().putString(pkg, j.toString()).apply()
     }
 
+    /** Every app's last played item. */
+    fun all(ctx: Context): List<Pair<String, Watched>> =
+        prefs(ctx).all.keys.mapNotNull { pkg -> get(ctx, pkg)?.let { pkg to it } }
+
     fun artFile(ctx: Context, pkg: String) = File(File(ctx.filesDir, "art"), "$pkg.png")
 
     /** Accent color from live metadata, if the app sends one. */

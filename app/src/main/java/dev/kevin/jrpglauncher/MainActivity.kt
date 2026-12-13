@@ -2,8 +2,10 @@ package dev.kevin.jrpglauncher
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.media.tv.TvContract
 import android.os.Bundle
 import android.os.Handler
@@ -31,6 +33,60 @@ class MainActivity : Activity() {
     @Volatile private var calendarBusy = false
 
     companion object { private var bootShown = false }
+
+    private val screenOn = object : BroadcastReceiver() {
+        override fun onReceive(c: Context?, i: Intent?) { showTitle() }
+    }
+
+    override fun onDestroy() {
+        try { unregisterReceiver(screenOn) } catch (e: Exception) { }
+        super.onDestroy()
+    }
+
+    // ---------------- Title screen: CONTINUE / NEW GAME ----------------
+
+    /** Shows the title screen, with CONTINUE pointing at whatever was on most recently. */
+    private fun showTitle() {
+        if (view.mode == Mode.RENAME) return
+        view.continueTarget = continueTarget()
+        view.titleSel = if (view.continueTarget != null) 0 else 1
+        view.mode = Mode.BOOT
+        view.invalidate()
+    }
+
+    /**
+     * The most recent of: anything that played media (recorded in the background, however it was
+     * opened), an app opened from the launcher, or an HDMI input switched to from the launcher.
+     */
+    private fun continueTarget(): ContinueTarget? {
+        val media = WatchLog.all(this).filter { repo.canLaunch(it.first) }.maxByOrNull { it.second.at }
+        val launched = repo.apps.filter { repo.lastOpened(it.pkg) > 0 }.maxByOrNull { repo.lastOpened(it.pkg) }
+        val input = repo.lastInput()
+        val cands = mutableListOf<ContinueTarget>()
+        media?.let { (pkg, w) ->
+            val tag = WatchLog.episodeTag(w.title)
+            val title = listOfNotNull(tag?.first, tag?.second?.ifEmpty { null } ?: w.title).joinToString(" ")
+            cands += ContinueTarget(pkg, null, repo.nameOf(pkg), title, w.at, Colors.forApp(pkg))
+        }
+        launched?.let { cands += ContinueTarget(it.pkg, null, it.label, "", repo.lastOpened(it.pkg), it.color) }
+        input?.let { (id, at) ->
+            val inp = info.inputs().firstOrNull { it.id == id }
+            if (inp != null) cands += ContinueTarget(null, id, repo.customName(id) ?: inp.label, "HDMI input", at, Colors.BLUE)
+        }
+        return cands.maxByOrNull { it.at }
+    }
+
+    private fun titleChoose() {
+        val ct = view.continueTarget
+        view.mode = Mode.HOME
+        view.goTo(Tab.FAV, 0)
+        if (view.titleSel == 0 && ct != null) {
+            when {
+                ct.pkg != null -> if (!repo.launch(ct.pkg)) view.showToast("Couldn't open ${ct.name}")
+                ct.inputId != null -> switchInput(ct.inputId, ct.name)
+            }
+        }
+    }
 
     private val tick = object : Runnable {
         override fun run() {
@@ -78,11 +134,12 @@ class MainActivity : Activity() {
         view.inputs = info.inputs()
         // Start on the ★ FAV page, or on APPS until there are favorites.
         view.goTo(if (repo.favApps().isEmpty()) Tab.APPS else Tab.FAV, 0)
-        if (!bootShown) {
-            bootShown = true
-            view.mode = Mode.BOOT
-            h.postDelayed({ if (view.mode == Mode.BOOT) view.mode = Mode.HOME }, 3000)
-        } else { view.mode = Mode.HOME; view.playIntro() }
+        if (!bootShown) { bootShown = true; showTitle() }
+        else { view.mode = Mode.HOME; view.playIntro() }
+        // The title screen comes back every time the TV wakes up from standby.
+        val f = IntentFilter(Intent.ACTION_SCREEN_ON)
+        if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(screenOn, f, Context.RECEIVER_NOT_EXPORTED)
+        else registerReceiver(screenOn, f)
     }
 
     // The ticker runs while the launcher is visible (even behind the TV's volume pop-up).
@@ -157,7 +214,11 @@ class MainActivity : Activity() {
             return true
         }
         when (view.mode) {
-            Mode.BOOT -> { view.mode = Mode.HOME }
+            Mode.BOOT -> when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP -> if (view.continueTarget != null) view.titleSel = 0
+                KeyEvent.KEYCODE_DPAD_DOWN -> view.titleSel = 1
+                else -> return true
+            }
             Mode.HOME -> when (keyCode) {
                 KeyEvent.KEYCODE_DPAD_UP -> view.sel = view.sel - 1
                 KeyEvent.KEYCODE_DPAD_DOWN -> view.sel = view.sel + 1
@@ -201,7 +262,7 @@ class MainActivity : Activity() {
         if (longPressed) { longPressed = false; return true }
         if (event.isCanceled) return true
         when (view.mode) {
-            Mode.BOOT -> view.mode = Mode.HOME
+            Mode.BOOT -> titleChoose()
             Mode.HOME -> when (val row = view.current()) {
                 is Row.App -> if (!repo.launch(row.app.pkg)) view.showToast("Couldn't open ${row.name}")
                 is Row.Input -> switchInput(row)
@@ -240,12 +301,14 @@ class MainActivity : Activity() {
         SysItem.SETTINGS -> openSettings(Settings.ACTION_SETTINGS)
     }
 
-    private fun switchInput(row: Row.Input) {
-        val inp = row.input
-        val uri = TvContract.buildChannelUriForPassthroughInput(inp.id)
+    private fun switchInput(row: Row.Input) = switchInput(row.input.id, row.name)
+
+    private fun switchInput(id: String, name: String) {
+        val uri = TvContract.buildChannelUriForPassthroughInput(id)
         try {
             startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        } catch (e: Exception) { view.showToast("Couldn't switch to ${row.name}") }
+            repo.setLastInput(id)
+        } catch (e: Exception) { view.showToast("Couldn't switch to $name") }
     }
 
     /** Opens the hold-OK menu for the selected row. Returns false if that row has no menu. */

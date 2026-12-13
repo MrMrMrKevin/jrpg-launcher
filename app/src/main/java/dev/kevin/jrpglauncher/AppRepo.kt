@@ -105,6 +105,20 @@ class AppRepo(private val ctx: Context) {
         if (i >= 0 && j >= 0) { f[i] = b; f[j] = a; saveFavs(f) }
     }
 
+    // ---------------- Last HDMI input switched to from the launcher (for CONTINUE) ----------------
+    fun setLastInput(id: String) =
+        prefs.edit().putString("last_input", id).putLong("last_input_at", System.currentTimeMillis()).apply()
+    fun lastInput(): Pair<String, Long>? =
+        prefs.getString("last_input", null)?.let { it to prefs.getLong("last_input_at", 0L) }
+
+    /** Display name for any installed package (custom name first). */
+    fun nameOf(pkg: String): String = apps.firstOrNull { it.pkg == pkg }?.label ?: try {
+        pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+    } catch (e: Exception) { pkg }
+
+    fun canLaunch(pkg: String) =
+        pm.getLeanbackLaunchIntentForPackage(pkg) != null || pm.getLaunchIntentForPackage(pkg) != null
+
     // ---------------- HDMI input icons ----------------
     fun inputKind(id: String): InputKind =
         InputKind.values().firstOrNull { it.name == prefs.getString("icon_$id", null) } ?: InputKind.HDMI

@@ -36,6 +36,10 @@ enum class InputKind(val label: String, val icon: Array<String>) {
     DISC("Disc player", PixelIcons.DISC),
 }
 
+/** What CONTINUE on the title screen opens: an app ([pkg]) or an HDMI input ([inputId]). */
+data class ContinueTarget(val pkg: String?, val inputId: String?, val name: String, val detail: String,
+                          val at: Long, val color: Int)
+
 /** Hold-OK menu actions. */
 enum class MenuAct { FAV, RENAME, SERIES, ICON, MOVE, HIDE, CANCEL }
 
