@@ -87,7 +87,8 @@ static class Setup
         string a = (Console.ReadLine() ?? "").Trim();
         return a.Length == 0 && def != null ? def : a;
     }
-    static bool Yes(string q) { return Ask(q + " (y/n)", "y").ToLower().StartsWith("y"); }
+    static bool Yes(string q) { return Yes(q, true); }
+    static bool Yes(string q, bool def) { return Ask(q + " (y/n)", def ? "y" : "n").ToLower().StartsWith("y"); }
 
     // ---------------- adb ----------------
     static string Run(string args, out int code)
@@ -256,7 +257,7 @@ static class Setup
             .Select(l => l.Trim().Replace("package:", "")).Where(l => l.Length > 0));
         var targets = Bloat.Where(b => installed.Contains(b[0])).ToList();
         bool assistant = !undo && installed.Contains("com.google.android.katniss") &&
-            Yes("Also turn off Google Assistant? (the remote's voice button stops working)");
+            Yes("Also turn off Google Assistant? (the remote's voice button stops working)", false);
         if (assistant || (undo && installed.Contains("com.google.android.katniss")))
             targets.Add(new[] { "com.google.android.katniss", "Google Assistant" });
         if (targets.Count == 0) { Ok("Nothing on the list is installed on this TV."); return; }
