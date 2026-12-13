@@ -169,6 +169,10 @@ class AppRepo(private val ctx: Context) {
         get() = prefs.getString("saver", "photos")!!
         set(v) = prefs.edit().putString("saver", v).apply()
 
+    /** Boot title card text (configure.ps1 -Title / -Subtitle). */
+    val bootTitle: String get() = prefs.getString("title", null) ?: "LIVING ROOM"
+    val bootSubtitle: String get() = prefs.getString("subtitle", null) ?: "Kevin's TV"
+
     var theme: Int
         get() = prefs.getInt("theme", 0)
         set(v) = prefs.edit().putInt("theme", v).apply()

@@ -3,12 +3,13 @@
 #   .\configure.ps1 -Ical "https://calendar.google.com/calendar/ical/.../basic.ics"
 #   .\configure.ps1 -Place "Austin" -Lat 30.27 -Lon -97.74
 #   .\configure.ps1 -Ical ""            # unlink the calendar
+#   .\configure.ps1 -Title "GAME ROOM" -Subtitle "The Big Screen"   # boot title card (no apostrophes)
 # Without -Lat/-Lon the launcher guesses your location from your internet connection.
-param([string]$Ical, [string]$Place, [string]$Lat, [string]$Lon)
+param([string]$Ical, [string]$Place, [string]$Lat, [string]$Lon, [string]$Title, [string]$Subtitle)
 $pkg = "dev.kevin.jrpglauncher"
 
 $extras = @()
-foreach ($k in "Ical", "Place", "Lat", "Lon") {
+foreach ($k in "Ical", "Place", "Lat", "Lon", "Title", "Subtitle") {
     if ($PSBoundParameters.ContainsKey($k)) {
         $v = $PSBoundParameters[$k] -replace "'", ""
         $extras += "--es", $k.ToLower(), "'$v'"

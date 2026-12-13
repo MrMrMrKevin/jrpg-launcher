@@ -127,12 +127,13 @@ class MainActivity : Activity() {
     /**
      * Settings sent by scripts/configure.ps1 over adb, e.g.
      * am start -n dev.kevin.jrpglauncher/.MainActivity --es ical '<url>' --es place 'Home' --es lat 1.2 --es lon 3.4
+ * --es title 'LIVING ROOM' --es subtitle 'My TV'
      */
     private fun applyConfig(i: Intent?) {
         val extras = i?.extras ?: return
         val prefs = getSharedPreferences("launcher", Context.MODE_PRIVATE).edit()
         var changed = false
-        for (k in listOf("ical", "place", "lat", "lon")) {
+        for (k in listOf("ical", "place", "lat", "lon", "title", "subtitle")) {
             if (extras.containsKey(k)) {
                 val v = extras.getString(k)?.trim().orEmpty()
                 if (v.isEmpty()) prefs.remove(k) else prefs.putString(k, v)

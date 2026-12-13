@@ -167,8 +167,8 @@ class LauncherView(ctx: Context, private val repo: AppRepo, private val info: In
 
     // ---------------- Boot title card ----------------
     private fun drawBoot(c: Canvas) {
-        d.txt(c, "LIVING ROOM", 640f, 330f, 56f, Colors.WHITE, true, 1, theme.top)
-        d.txt(c, "— Kevin's TV —", 640f, 390f, 24f, Colors.DIM1, false, 1)
+        d.txt(c, repo.bootTitle.uppercase(), 640f, 330f, 56f, Colors.WHITE, true, 1, theme.top, maxW = 1180f)
+        d.txt(c, "— ${repo.bootSubtitle} —", 640f, 390f, 24f, Colors.DIM1, false, 1, maxW = 1100f)
         if ((SystemClock.uptimeMillis() / 600) % 2 == 0L)
             d.txt(c, "PRESS OK", 640f, 490f, 18f, Colors.YELLOW, true, 1)
         d.txt(c, "Loading save data…", 640f, 680f, 16f, Colors.DIM3, false, 1)
